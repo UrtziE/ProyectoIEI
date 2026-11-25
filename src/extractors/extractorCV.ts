@@ -1,5 +1,4 @@
 import path from 'path';
-import csvToJson from 'convert-csv-to-json';
 import { EntidadDocument, Ambito } from '../models/Entidad';
 import Provincia from '../models/Provincia';
 import Localidad from '../models/Localidad';
@@ -14,17 +13,7 @@ import { normalizarUrl } from '../utils/normalizarUrl';
 
 
 const PREFIJOS_CP_CV = ['03', '12', '46'];
-
-const ruta = path.resolve(process.cwd(), 'src', 'public', 'fuentes_de_datos', 'entidades_CV.csv');
-
-export function extraerJsonCV(): Record<string,string>[]{
-    const registros = csvToJson
-        .fieldDelimiter(',')
-        .supportQuotedField(true)
-        .getJsonFromCsv(ruta);
-
-    return registros
-}
+ 
 
 const MAPEO_AMBITO: Record<string, Ambito>= {
   'PERSONAS MAYORES': 'MAYORES',
@@ -225,7 +214,7 @@ if(require.main === module){
     (async () => {
         try {
             await connectDB();
-            const registros = extraerJsonCV();
+            const registros = extraerJsonCV();  //TODO: llamar al wrapperCV para obtener los registros en lugar de leer el CSV directamente
             const entidades = await extraer(registros);
             console.log(`[extractorCV] ${entidades.length} entidades procesadas`);
         } catch(error) {

@@ -1,7 +1,5 @@
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import mongoose from 'mongoose';
-import { convertXML } from 'simple-xml-to-json';
 import connectDB from '../config/database';
 import Entidad, { Ambito } from '../models/Entidad';
 import Localidad from '../models/Localidad';
@@ -100,8 +98,8 @@ const normalizarClave = (value: string): string => value
 
 /** Lee el XML y adapta los campos catalanes al formato interno del extractor. */
 export const leerRegistrosCat = async (filePath = DEFAULT_CAT_FILE): Promise<RegistroCat[]> => {
-    const xml = await fs.readFile(filePath, 'utf8');
-    const documentoConvertido = convertXML(xml) as DocumentoCatConvertido;
+    
+    const documentoConvertido = ; //TODO: llamar a wrapperCAT para obtener el XML convertido en lugar de leerlo directamente desde el archivo
     const entidades = documentoConvertido.registre_ongd?.children;
 
     if (!Array.isArray(entidades) || entidades.length === 0) {
