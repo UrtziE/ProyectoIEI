@@ -9,6 +9,7 @@ import { clasificarAmbitosConIA } from '../utils/clasificarAmbito';
 import { green, orange, red } from '../utils/terminalOutput';
 import { normalizarUrl } from '../utils/normalizarUrl';
 import { normalizarDireccion, separarPalabrasPegadas } from '../utils/normalizarDireccion';
+import type { IncidenciaExtractor, ResultadoExtractor } from './resultadoExtractor';
 
 
 const PROVINCIA_POR_PREFIJO_POSTAL: Record<string, string> = {
@@ -57,25 +58,14 @@ interface RegistroCatPreparado {
     ambito?: Ambito;
 }
 
-interface Incidencia {
-    registro: string;
-    motivo: string;
-}
-
-export interface ResumenImportacionCat {
-    provincias: number;
-    localidades: number;
-    entidades: number;
-    reparados: Incidencia[];
-    rechazados: Incidencia[];
-    duplicados: Incidencia[];
-}
+export type ResumenImportacionCat = ResultadoExtractor;
 
 const crearResumen = (): ResumenImportacionCat => ({
-    provincias: 0,
-    localidades: 0,
-    entidades: 0,
-    reparados: [],
+    extractor: 'CAT',
+    provinciasInsertadas: 0,
+    localidadesInsertadas: 0,
+    entidadesInsertadas: 0,
+    modificaciones: [],
     rechazados: [],
     duplicados: []
 });
@@ -233,7 +223,7 @@ const prepararRegistros = (records: RegistroCat[], summary: ResumenImportacionCa
             console.warn(red(
                 `[CAT] El código postal ${codigoPostal} no pertenece al municipio ${municipio}; se buscará el CP con las coordenadas GPS.`
             ));
-            summary.reparados.push({
+            summary.modificaciones.push({
                 registro: label,
                 motivo: `El CP ${codigoPostal} no corresponde al municipio ${municipio}; se buscará otro con GPS`
             });
@@ -244,7 +234,7 @@ const prepararRegistros = (records: RegistroCat[], summary: ResumenImportacionCa
                 `[CAT] El código postal "${originalCP}" no coincide con el municipio "${municipio}" o no es válido para Cataluña; se buscará el CP con las coordenadas GPS.`
             ));
         } else if (postal.cp && postal.cp !== originalCP.replace(/\D/g, '')) {
-            summary.reparados.push({ registro: label, motivo: `Código postal "${originalCP}" normalizado a "${postal.cp}"` });
+            summary.modificaciones.push({ registro: label, motivo: `Código postal "${originalCP}" normalizado a "${postal.cp}"` });
         }
 
         const registration = obtenerValorOpcional(record.numeroRegistro);
@@ -445,7 +435,7 @@ export const extractCAT = async (): Promise<ResumenImportacionCat> => {
                 }
                 const codigoPostalAnterior = codigoPostal;
                 codigoPostal = codigoPostalGPS;
-                summary.reparados.push({
+                summary.modificaciones.push({
                     registro: record.nombre,
                     motivo: codigoPostalAnterior
                         ? `Código postal modificado de "${codigoPostalAnterior}" a "${codigoPostal}" porque no coincidía con la provincia`
@@ -466,9 +456,9 @@ export const extractCAT = async (): Promise<ResumenImportacionCat> => {
 
             // Fase 6: crear relaciones e insertar la entidad en MongoDB.
             const resultadoGuardado = await guardarEntidadCat({ ...record, codigoPostal, provincia }, coordenadas);
-            if (resultadoGuardado.provinciaNueva) summary.provincias += 1;
-            if (resultadoGuardado.localidadNueva) summary.localidades += 1;
-            summary.entidades += 1;
+            if (resultadoGuardado.provinciaNueva) summary.provinciasInsertadas += 1;
+            if (resultadoGuardado.localidadNueva) summary.localidadesInsertadas += 1;
+            summary.entidadesInsertadas += 1;
             console.log(green(`[CAT] Entidad insertada: "${record.nombre}"`));
         } catch (error: unknown) {
             const message = error instanceof Error ? error.message : String(error);
@@ -478,18 +468,19 @@ export const extractCAT = async (): Promise<ResumenImportacionCat> => {
     }
 
     console.log(
-        `[CAT] Resumen: ${summary.entidades} entidades insertadas, ` +
-        `${summary.reparados.length} reparados, ${summary.rechazados.length} rechazados y ` +
+        `[CAT] Resumen: ${summary.entidadesInsertadas} entidades, ` +
+        `${summary.localidadesInsertadas} localidades y ${summary.provinciasInsertadas} provincias insertadas; ` +
+        `${summary.modificaciones.length} modificaciones, ${summary.rechazados.length} rechazados y ` +
         `${summary.duplicados.length} duplicados.`
     );
-    imprimirIncidencias('Reparado', summary.reparados);
+    imprimirIncidencias('Modificación', summary.modificaciones);
     imprimirIncidencias('Rechazado', summary.rechazados);
     imprimirIncidencias('Duplicado', summary.duplicados);
     return summary;
 };
 
-const imprimirIncidencias = (label: string, incidencias: Incidencia[]): void => {
-    const color = label === 'Reparado' ? orange : red;
+const imprimirIncidencias = (label: string, incidencias: IncidenciaExtractor[]): void => {
+    const color = label === 'Modificación' ? orange : red;
     incidencias.slice(0, 20).forEach(({ registro, motivo }) => {
         console.log(color(`[CAT] ${label} - ${registro}: ${motivo}`));
     });
@@ -501,11 +492,11 @@ const run = async (): Promise<void> => {
     await connectDB();
     const summary = await extractCAT();
     console.log(
-        `[CAT] Importación completada: ${summary.entidades} entidades, ${summary.provincias} provincias nuevas y ` +
-        `${summary.localidades} localidades nuevas.`
+        `[CAT] Importación completada: ${summary.entidadesInsertadas} entidades, ` +
+        `${summary.provinciasInsertadas} provincias y ${summary.localidadesInsertadas} localidades insertadas.`
     );
     console.log(
-        `[CAT] Reparados: ${summary.reparados.length}, rechazados: ${summary.rechazados.length}, ` +
+        `[CAT] Modificaciones: ${summary.modificaciones.length}, rechazados: ${summary.rechazados.length}, ` +
         `duplicados: ${summary.duplicados.length}.`
     );
 };

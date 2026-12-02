@@ -14,5 +14,65 @@
 
     <button type="submit" class="btn btn-primary">Cargar</button>
 </form>
+
+<form action="/cargar/borrar" method="POST"
+      onsubmit="return confirm('¿Seguro que quieres vaciar toda la base de datos? Esta acción no se puede deshacer.');">
+    <button type="submit" class="btn btn-danger">Vaciar base de datos</button>
+</form>
+
+<% if (typeof mensaje !== 'undefined' && mensaje) { %>
+    <p role="<%= tipoMensaje === 'error' ? 'alert' : 'status' %>"><%= mensaje %></p>
+<% } %>
+
+<% if (typeof error !== 'undefined' && error) { %>
+    <p role="alert"><strong>Error:</strong> <%= error %></p>
+<% } %>
+
+<% if (typeof resultados !== 'undefined' && resultados.length) { %>
+    <section aria-labelledby="resultados-carga">
+        <h2 id="resultados-carga">Resultado de la carga</h2>
+        <% resultados.forEach((resultado) => { %>
+            <article>
+                <h3>[<%= resultado.extractor %>] Resumen</h3>
+                <ul>
+                    <li>Entidades insertadas: <%= resultado.entidadesInsertadas %></li>
+                    <li>Localidades insertadas: <%= resultado.localidadesInsertadas %></li>
+                    <li>Provincias insertadas: <%= resultado.provinciasInsertadas %></li>
+                </ul>
+
+                <h4>[<%= resultado.extractor %>] Modificaciones (<%= resultado.modificaciones.length %>)</h4>
+                <% if (resultado.modificaciones.length) { %>
+                    <ul>
+                        <% resultado.modificaciones.forEach((incidencia) => { %>
+                            <li><strong><%= incidencia.registro %>:</strong> <%= incidencia.motivo %></li>
+                        <% }); %>
+                    </ul>
+                <% } else { %>
+                    <p>Sin modificaciones.</p>
+                <% } %>
+
+                <h4>[<%= resultado.extractor %>] Rechazados (<%= resultado.rechazados.length %>)</h4>
+                <% if (resultado.rechazados.length) { %>
+                    <ul>
+                        <% resultado.rechazados.forEach((incidencia) => { %>
+                            <li><strong><%= incidencia.registro %>:</strong> <%= incidencia.motivo %></li>
+                        <% }); %>
+                    </ul>
+                <% } else { %>
+                    <p>Sin registros rechazados.</p>
+                <% } %>
+
+                <% if (resultado.duplicados.length) { %>
+                    <h4>[<%= resultado.extractor %>] Duplicados (<%= resultado.duplicados.length %>)</h4>
+                    <ul>
+                        <% resultado.duplicados.forEach((incidencia) => { %>
+                            <li><strong><%= incidencia.registro %>:</strong> <%= incidencia.motivo %></li>
+                        <% }); %>
+                    </ul>
+                <% } %>
+            </article>
+        <% }); %>
+    </section>
+<% } %>
 </main>
 
