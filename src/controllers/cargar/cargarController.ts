@@ -16,25 +16,25 @@ export const cargarDatos: RequestHandler = async (req, res) => {
     if (cat) resultados.push(await extractCAT());
     if (cv) resultados.push(await extractCV());
     if (can) resultados.push(await extractCAN());
-    return res.render('home', { resultados });
+    return res.render('carga', { resultados });
   }catch (error) {
     console.error('Error al cargar los datos:', error);
     const mensaje = error instanceof Error ? error.message : 'Error desconocido';
-    return res.status(500).render('home', { error: mensaje, resultados });
+    return res.status(500).render('carga', { error: mensaje, resultados });
   }
 };
 
 export const vaciarBaseDatosController: RequestHandler = async (_req, res) => {
   try {
     await vaciarBaseDatos();
-    return res.render('home', {
+    return res.render('carga', {
       mensaje: 'OK: La base de datos se ha vaciado correctamente.',
       tipoMensaje: 'success'
     });
   } catch (error: unknown) {
     const detalle = error instanceof Error ? error.message : String(error);
     console.error('[DB] Error al vaciar la base de datos:', detalle);
-    return res.status(500).render('home', {
+    return res.status(500).render('carga', {
       mensaje: `No OK: No se pudo vaciar la base de datos. ${detalle}`,
       tipoMensaje: 'error'
     });
