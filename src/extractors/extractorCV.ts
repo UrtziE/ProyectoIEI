@@ -1,5 +1,3 @@
-import path from 'path';
-import csvToJson from 'convert-csv-to-json';
 import { EntidadDocument, Ambito } from '../models/Entidad';
 import Provincia from '../models/Provincia';
 import Localidad from '../models/Localidad';
@@ -8,6 +6,7 @@ import Entidad from '../models/Entidad';
 import mongoose from 'mongoose';
 import proj4 from 'proj4';
 import connectDB from '../config/database';
+import config from '../config/config';
 import { conseguirCodigoPostalPorCoordenadas } from '../robot/seleniumScraper';
 import { green, red } from '../utils/terminalOutput';
 import { normalizarUrl } from '../utils/normalizarUrl';
@@ -17,17 +16,6 @@ const PREFIJOS_CP_CV = ['03', '12', '46'];
 const UTM_CV = 'EPSG:25830';
 const WGS84 = 'EPSG:4326';
 proj4.defs(UTM_CV, '+proj=utm +zone=30 +ellps=GRS80 +units=m +no_defs +type=crs');
-
-const ruta = path.resolve(process.cwd(), 'src', 'public', 'fuentes_de_datos', 'entidades_CV.csv');
-
-export function extraerJsonCV(): Record<string,string>[]{
-    const registros = csvToJson
-        .fieldDelimiter(',')
-        .supportQuotedField(true)
-        .getJsonFromCsv(ruta);
-
-    return registros
-}
 
 const MAPEO_AMBITO: Record<string, Ambito>= {
   'PERSONAS MAYORES': 'MAYORES',
@@ -198,7 +186,16 @@ if(require.main === module){
     (async () => {
         try {
             await connectDB();
-            const registros = extraerJsonCV();
+            const baseUrl = config.api.baseUrl.replace(/\/+$/, '');
+            const url = `${baseUrl}/api/wrappers/cv`;
+            const response = await fetch(url, { headers: { Accept: 'application/json' } });
+            if (!response.ok) {
+                throw new Error(`Wrapper CV respondió ${response.status} ${response.statusText}`);
+            }
+            const registros = await response.json() as Record<string, string>[];
+            if (!Array.isArray(registros)) {
+                throw new Error('El wrapper CV debe devolver un array JSON.');
+            }
             const entidades = await extraer(registros);
             console.log(`[extractorCV] ${entidades.length} entidades procesadas`);
         } catch(error) {
