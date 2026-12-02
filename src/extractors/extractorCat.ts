@@ -1,16 +1,15 @@
-import path from 'node:path';
 import mongoose from 'mongoose';
 import connectDB from '../config/database';
 import Entidad, { Ambito } from '../models/Entidad';
 import Localidad from '../models/Localidad';
 import Provincia from '../models/Provincia';
 import { conseguirCoordenadasGPS } from '../robot/seleniumScraper';
+import config from '../config/config';
 import { clasificarAmbitosConIA } from '../utils/clasificarAmbito';
 import { green, orange, red } from '../utils/terminalOutput';
 import { normalizarUrl } from '../utils/normalizarUrl';
 import { normalizarDireccion, separarPalabrasPegadas } from '../utils/normalizarDireccion';
 
-const DEFAULT_CAT_FILE = path.resolve(process.cwd(), 'src/public/fuentes_de_datos/Entitats_ONGD_pretty.xml');
 
 const PROVINCIA_POR_PREFIJO_POSTAL: Record<string, string> = {
     '08': 'Barcelona',
@@ -103,14 +102,19 @@ const municipioUsadoEnBusqueda = (municipio: string): string => {
     return normalizarDireccion(tieneArticuloFinal ? `l'${municipioBase}` : municipio);
 };
 
-/** Lee el XML y adapta los campos catalanes al formato interno del extractor. */
-export const leerRegistrosCat = async (filePath = DEFAULT_CAT_FILE): Promise<RegistroCat[]> => {
-    
-    const documentoConvertido = ; //TODO: llamar a wrapperCAT para obtener el XML convertido en lugar de leerlo directamente desde el archivo
+/** Obtiene los registros CAT desde el wrapper (JSON del XML convertido). */
+export const leerRegistrosCat = async (): Promise<RegistroCat[]> => {
+    const baseUrl = config.api.baseUrl.replace(/\/+$/, '');
+    const url = `${baseUrl}/api/wrappers/cat`;
+    const response = await fetch(url, { headers: { Accept: 'application/json' } });
+    if (!response.ok) {
+        throw new Error(`Wrapper CAT respondió ${response.status} ${response.statusText}`);
+    }
+    const documentoConvertido = await response.json() as DocumentoCatConvertido;
     const entidades = documentoConvertido.registre_ongd?.children;
 
     if (!Array.isArray(entidades) || entidades.length === 0) {
-        throw new Error(`El XML ${filePath} no contiene entidades en registre_ongd.`);
+        throw new Error('El documento CAT no contiene entidades en registre_ongd.');
     }
 
     return entidades.map((entry) => {
@@ -387,12 +391,10 @@ const clasificarRegistros = async (
 };
 
 /** Importa entidades válidas; cada registro falla de forma aislada. */
-export const extractCAT = async (
-    filePath = DEFAULT_CAT_FILE
-): Promise<ResumenImportacionCat> => {
+export const extractCAT = async (): Promise<ResumenImportacionCat> => {
     const summary = crearResumen();
     // Fases 1 y 2: leer el XML y convertirlo a registros internos.
-    const registrosConvertidos = await leerRegistrosCat(filePath);
+    const registrosConvertidos = await leerRegistrosCat();
     // Fase 3: validar datos y descartar duplicados.
     const records = prepararRegistros(registrosConvertidos, summary);
 
@@ -495,12 +497,9 @@ const imprimirIncidencias = (label: string, incidencias: Incidencia[]): void => 
 };
 
 const run = async (): Promise<void> => {
-    const filePathArgument = process.argv[2];
-    const filePath = filePathArgument ? path.resolve(process.cwd(), filePathArgument) : DEFAULT_CAT_FILE;
-
-    console.log(`[CAT] Conectando a MongoDB y preparando ${filePath}...`);
+    console.log('[CAT] Conectando a MongoDB y obteniendo datos desde wrappers...');
     await connectDB();
-    const summary = await extractCAT(filePath);
+    const summary = await extractCAT();
     console.log(
         `[CAT] Importación completada: ${summary.entidades} entidades, ${summary.provincias} provincias nuevas y ` +
         `${summary.localidades} localidades nuevas.`

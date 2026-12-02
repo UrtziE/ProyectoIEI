@@ -3,23 +3,28 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import { convertXML } from 'simple-xml-to-json';
 
-async function extraerJsonCV(): Promise<Record<string, string>[]>{
-    const filePath = path.resolve(process.cwd(), 'src', 'public', 'fuentes_de_datos', 'entidades_CV.xml');
-    const xml = await fs.readFile(filePath, 'utf8');
+const ruta = path.resolve(
+    process.cwd(),
+    'src',
+    'public',
+    'fuentes_de_datos',
+    'Entitats_ONGD_pretty.xml'
+);
 
+/** Devuelve el XML catalán convertido, con la estructura que espera el extractor. */
+const convertirXMLCat = async (): Promise<unknown> => {
+    const xml = await fs.readFile(ruta, 'utf8');
     return convertXML(xml);
-}
-
+};
 
 const router = express.Router();
 
-router.get('/wrapperCAT', async (_req, res) => {
+router.get(['/cat', '/wrapperCAT'], async (_req, res) => {
     try {
-        const registros = await extraerJsonCV();
-        res.json(registros);
+        res.json(await convertirXMLCat());
     } catch (error) {
-        console.error('Error al extraer los datos del XML:', error);
-        res.status(500).json({ error: 'Error al extraer los datos del XML' });
+        console.error('Error al convertir el XML de CAT:', error);
+        res.status(500).json({ error: 'Error al convertir el XML de CAT' });
     }
 });
 

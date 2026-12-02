@@ -1,5 +1,3 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import mongoose from 'mongoose';
 import connectDB from '../config/database';
 import Entidad, { Ambito } from '../models/Entidad';
@@ -9,9 +7,9 @@ import vaciarBaseDatos from '../utils/vaciarBaseDatos';
 import { green, orange, red } from '../utils/terminalOutput';
 import { normalizarUrl } from '../utils/normalizarUrl';
 import { normalizarDireccion } from '../utils/normalizarDireccion';
+import config from '../config/config';
 import {conseguirCoordenadasGPS} from '../robot/seleniumScraper'
 const VALOR_DESCONOCIDO = '_U';
-const DEFAULT_CAN_FILE = path.resolve(process.cwd(), 'src/public/fuentes_de_datos/datos-abiertos-csv-segundo-trimestre26.json');
 
 interface RegistroCan {
     denominacion?: string;
@@ -171,17 +169,6 @@ const construirTextoCompuesto = (parte1: string | undefined, parte2: string | un
 };
 
 
-const leerFicheroCan = async (filePath: string): Promise<RegistroCan[]> => {
-    const content = await fs.readFile(filePath, 'utf8');
-    const parsed: unknown = JSON.parse(content);
-
-    if (!Array.isArray(parsed)) {
-        throw new Error(`El fichero ${filePath} debe contener un array JSON.`);
-    }
-
-    return parsed as RegistroCan[];
-};
-
 interface DatosCanPreparados {
     nombre: string;
     ambito: Ambito;
@@ -296,10 +283,19 @@ const guardarRegistroCan = async (
 };
 
 export const extractCAN = async (
-    filePath = DEFAULT_CAN_FILE,
     options: OpcionesExtraccion = {}
 ): Promise<ResumenImportacion> => {
-    const records = await leerFicheroCan(filePath);
+    const baseUrl = config.api.baseUrl.replace(/\/+$/, '');
+    const url = `${baseUrl}/api/wrappers/can`;
+    const response = await fetch(url, { headers: { Accept: 'application/json' } });
+    if (!response.ok) {
+        throw new Error(`Wrapper CAN respondió ${response.status} ${response.statusText}`);
+    }
+    const parsed = await response.json();
+    if (!Array.isArray(parsed)) {
+        throw new Error('El wrapper CAN debe devolver un array JSON.');
+    }
+    const records = parsed as RegistroCan[];
     if (options.clearDatabase === true) await vaciarBaseDatos();
 
     const summary: ResumenImportacion = {
@@ -335,12 +331,8 @@ export const extractCAN = async (
 };
 
 const run = async (): Promise<void> => {
-    const filePath = process.argv[2]
-        ? path.resolve(process.cwd(), process.argv[2])
-        : DEFAULT_CAN_FILE;
-
     await connectDB();
-    const summary = await extractCAN(filePath);
+    const summary = await extractCAN();
     console.log(
         `[CAN] Importación completada: ${summary.provincias} provincias, ` +
         `${summary.localidades} localidades y ${summary.entidades} entidades; ` +
