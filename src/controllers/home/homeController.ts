@@ -14,3 +14,7 @@ export const getHomePage: RequestHandler = async (_req, res, next) => {
         next(error);
     }
 };
+
+export const getCargaPage: RequestHandler = async (_req, res, next) => {
+            res.render('home');
+};
