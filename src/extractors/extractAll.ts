@@ -1,7 +1,6 @@
 import mongoose from 'mongoose';
 import connectDB from '../config/database';
-import config from '../config/config';
-import { extraer } from './extractorCV';
+import { extractCV } from './extractorCV';
 import { extractCAN } from './extractorCAN';
 import { extractCAT } from './extractorCat';
 
@@ -16,27 +15,18 @@ const run = async (): Promise<void> => {
     console.log('[ALL] Conectando a MongoDB...');
     await connectDB();
 
-    const baseUrl = config.api.baseUrl.replace(/\/+$/, '');
-    const cvResponse = await fetch(`${baseUrl}/api/wrappers/cv`, { headers: { Accept: 'application/json' } });
-    if (!cvResponse.ok) {
-        throw new Error(`Wrapper CV respondió ${cvResponse.status} ${cvResponse.statusText}`);
-    }
-    const registrosCV = await cvResponse.json() as Record<string, string>[];
-    if (!Array.isArray(registrosCV)) {
-        throw new Error('El wrapper CV debe devolver un array JSON.');
-    }
-    const cvEntities = await extraer(registrosCV);
-    console.log(`[ALL] CV completado: ${cvEntities.length} entidades.`);
+    const cvEntities = await extractCV();
+    console.log(`[ALL] CV completado: ${cvEntities.entidadesInsertadas} entidades.`);
 
     const canSummary = await extractCAN({ clearDatabase: false });
     console.log(
-        `[ALL] CAN completado: ${canSummary.entidades} entidades, ` +
+        `[ALL] CAN completado: ${canSummary.entidadesInsertadas} entidades, ` +
         `${canSummary.rechazados.length} rechazados.`
     );
 
     const catSummary = await extractCAT();
     console.log(
-        `[ALL] CAT completado: ${catSummary.entidades} entidades, ` +
+        `[ALL] CAT completado: ${catSummary.entidadesInsertadas} entidades, ` +
         `${catSummary.rechazados.length} rechazados y ${catSummary.duplicados.length} duplicados.`
     );
 };
