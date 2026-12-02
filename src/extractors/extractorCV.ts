@@ -1,4 +1,4 @@
-import { EntidadDocument, Ambito } from '../models/Entidad';
+import { Ambito } from '../models/Entidad';
 import Provincia from '../models/Provincia';
 import Localidad from '../models/Localidad';
 import Entidad from '../models/Entidad';
@@ -10,6 +10,7 @@ import config from '../config/config';
 import { conseguirCodigoPostalPorCoordenadas } from '../robot/seleniumScraper';
 import { green, red } from '../utils/terminalOutput';
 import { normalizarUrl } from '../utils/normalizarUrl';
+import type { IncidenciaExtractor, ResultadoExtractor } from './resultadoExtractor';
 
 
 const PREFIJOS_CP_CV = ['03', '12', '46'];
@@ -60,12 +61,7 @@ interface Coordenadas {
     longitud: number;
 }
 
-interface Incidencia {
-    registro: string;
-    motivo: string;
-}
-
-const imprimirRechazos = (rechazados: Incidencia[]): void => {
+const imprimirRechazos = (rechazados: IncidenciaExtractor[]): void => {
     rechazados.slice(0, 20).forEach(({ registro, motivo }) => {
         console.log(red(`[extractorCV] Rechazado - ${registro}: ${motivo}`));
     });
@@ -92,11 +88,18 @@ function convertirCoordenadasCSV(registro: Record<string, string>): Coordenadas 
     return { latitud, longitud };
 }
 
-export async function extraer(fuente: Record<string, string>[]): Promise<EntidadDocument[]> {
-    const resultado: EntidadDocument[] = [];
-    const rechazados: Incidencia[] = [];
+export async function extraer(fuente: Record<string, string>[]): Promise<ResultadoExtractor> {
+    const resumen: ResultadoExtractor = {
+        extractor: 'CV',
+        entidadesInsertadas: 0,
+        localidadesInsertadas: 0,
+        provinciasInsertadas: 0,
+        modificaciones: [],
+        rechazados: [],
+        duplicados: []
+    };
     const registrarRechazo = (registro: string, motivo: string): void => {
-        rechazados.push({ registro, motivo });
+        resumen.rechazados.push({ registro, motivo });
         console.warn(red(`[extractorCV] Rechazado - ${registro}: ${motivo}`));
     };
 
@@ -152,7 +155,7 @@ export async function extraer(fuente: Record<string, string>[]): Promise<Entidad
         if (await Entidad.exists({ nombre: registro.nombre, localidad: localidad!._id })) {
             throw new Error('Entidad duplicada: ya existe en la base de datos.');
         }
-        const entidad = await Entidad.create({
+        await Entidad.create({
             nombre: registro.nombre,
             ambito,
             direccion: registro.domici,
@@ -164,7 +167,9 @@ export async function extraer(fuente: Record<string, string>[]): Promise<Entidad
             ...(url ? { URL: url } : {}),
             localidad: localidad!._id
         });
-        resultado.push(entidad);
+        if (provinciaNueva) resumen.provinciasInsertadas += 1;
+        if (localidadNueva) resumen.localidadesInsertadas += 1;
+        resumen.entidadesInsertadas += 1;
         console.log(green(`[extractorCV] Entidad insertada: "${registro.nombre}"`));
       } catch (error: unknown) {
         if (localidadNueva) await Localidad.deleteOne({ _id: localidadNueva }).exec();
@@ -175,29 +180,36 @@ export async function extraer(fuente: Record<string, string>[]): Promise<Entidad
     }
 
     console.log(
-        `[extractorCV] Resumen: ${resultado.length} entidades insertadas, ` +
-        `${rechazados.length} rechazadas.`
+        `[extractorCV] Resumen: ${resumen.entidadesInsertadas} entidades, ` +
+        `${resumen.localidadesInsertadas} localidades y ${resumen.provinciasInsertadas} provincias insertadas; ` +
+        `${resumen.modificaciones.length} modificaciones y ${resumen.rechazados.length} rechazados.`
     );
-    imprimirRechazos(rechazados);
-    return resultado;
+    imprimirRechazos(resumen.rechazados);
+    return resumen;
 }
+
+export const extractCV = async (): Promise<ResultadoExtractor> => {
+    const baseUrl = config.api.baseUrl.replace(/\/+$/, '');
+    const url = `${baseUrl}/api/wrappers/cv`;
+    const response = await fetch(url, { headers: { Accept: 'application/json' } });
+    if (!response.ok) {
+        throw new Error(`Wrapper CV respondió ${response.status} ${response.statusText}`);
+    }
+
+    const registros: unknown = await response.json();
+    if (!Array.isArray(registros)) {
+        throw new Error('El wrapper CV debe devolver un array JSON.');
+    }
+
+    return extraer(registros as Record<string, string>[]);
+};
 
 if(require.main === module){
     (async () => {
         try {
             await connectDB();
-            const baseUrl = config.api.baseUrl.replace(/\/+$/, '');
-            const url = `${baseUrl}/api/wrappers/cv`;
-            const response = await fetch(url, { headers: { Accept: 'application/json' } });
-            if (!response.ok) {
-                throw new Error(`Wrapper CV respondió ${response.status} ${response.statusText}`);
-            }
-            const registros = await response.json() as Record<string, string>[];
-            if (!Array.isArray(registros)) {
-                throw new Error('El wrapper CV debe devolver un array JSON.');
-            }
-            const entidades = await extraer(registros);
-            console.log(`[extractorCV] ${entidades.length} entidades procesadas`);
+            const entidades = await extractCV();
+            console.log(`[extractorCV] ${entidades.entidadesInsertadas} entidades insertadas`);
         } catch(error) {
             console.error('[extractorCV] Error:', error);
             process.exitCode = 1;

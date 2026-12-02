@@ -17,11 +17,12 @@ app.use(express.static(path.join(__dirname, 'public')));
 
 
 app.use('/cargar', cargarRouter);
-app.use('/', indexRouter);
-
 // Fuentes de datos de cada comunidad, servidas como JSON para los extractores.
 app.use('/api/wrappers', wrapperCV);
 app.use('/api/wrappers', wrapperCAN);
 app.use('/api/wrappers', wrapperCAT);
+app.use('/', indexRouter);
+
+
 
 module.exports = app;

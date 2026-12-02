@@ -7,6 +7,7 @@ import vaciarBaseDatos from '../utils/vaciarBaseDatos';
 import { green, orange, red } from '../utils/terminalOutput';
 import { normalizarUrl } from '../utils/normalizarUrl';
 import { normalizarDireccion } from '../utils/normalizarDireccion';
+import type { IncidenciaExtractor, ResultadoExtractor } from './resultadoExtractor';
 import config from '../config/config';
 import {conseguirCoordenadasGPS} from '../robot/seleniumScraper'
 const VALOR_DESCONOCIDO = '_U';
@@ -28,18 +29,11 @@ interface RegistroCan {
     direccion_municipio_nombre?: string;
 }
 
-interface ResumenImportacion {
-    provincias: number;
-    localidades: number;
-    entidades: number;
-    rechazados: Array<{ registro: string; motivo: string }>;
-}
-
 interface OpcionesExtraccion {
     clearDatabase?: boolean;
 }
 
-const imprimirRechazos = (rechazados: ResumenImportacion['rechazados']): void => {
+const imprimirRechazos = (rechazados: IncidenciaExtractor[]): void => {
     rechazados.slice(0, 20).forEach(({ registro, motivo }) => {
         console.log(red(`[CAN] Rechazado - ${registro}: ${motivo}`));
     });
@@ -284,7 +278,7 @@ const guardarRegistroCan = async (
 
 export const extractCAN = async (
     options: OpcionesExtraccion = {}
-): Promise<ResumenImportacion> => {
+): Promise<ResultadoExtractor> => {
     const baseUrl = config.api.baseUrl.replace(/\/+$/, '');
     const url = `${baseUrl}/api/wrappers/can`;
     const response = await fetch(url, { headers: { Accept: 'application/json' } });
@@ -298,20 +292,23 @@ export const extractCAN = async (
     const records = parsed as RegistroCan[];
     if (options.clearDatabase === true) await vaciarBaseDatos();
 
-    const summary: ResumenImportacion = {
-        provincias: 0,
-        localidades: 0,
-        entidades: 0,
-        rechazados: []
+    const summary: ResultadoExtractor = {
+        extractor: 'CAN',
+        provinciasInsertadas: 0,
+        localidadesInsertadas: 0,
+        entidadesInsertadas: 0,
+        modificaciones: [],
+        rechazados: [],
+        duplicados: []
     };
 
     for (const [index, record] of records.entries()) {
         try {
         const datos = await prepararRegistroCan(record, index);
         const resultado = await guardarRegistroCan(datos);
-        if (resultado.provinciaNueva) summary.provincias += 1;
-        if (resultado.localidadNueva) summary.localidades += 1;
-        summary.entidades += 1;
+        if (resultado.provinciaNueva) summary.provinciasInsertadas += 1;
+        if (resultado.localidadNueva) summary.localidadesInsertadas += 1;
+        summary.entidadesInsertadas += 1;
         console.log(green(`[CAN] Entidad insertada: "${datos.nombre}"`));
         } catch (error: unknown) {
             const message = error instanceof Error ? error.message : String(error);
@@ -322,9 +319,9 @@ export const extractCAN = async (
     }
 
     console.log(
-        `[CAN] Resumen: ${summary.entidades} entidades insertadas, ` +
-        `${summary.rechazados.length} rechazados, ${summary.provincias} provincias nuevas y ` +
-        `${summary.localidades} localidades nuevas.`
+        `[CAN] Resumen: ${summary.entidadesInsertadas} entidades, ` +
+        `${summary.localidadesInsertadas} localidades y ${summary.provinciasInsertadas} provincias insertadas; ` +
+        `${summary.modificaciones.length} modificaciones y ${summary.rechazados.length} rechazados.`
     );
     imprimirRechazos(summary.rechazados);
     return summary;
@@ -334,8 +331,8 @@ const run = async (): Promise<void> => {
     await connectDB();
     const summary = await extractCAN();
     console.log(
-        `[CAN] Importación completada: ${summary.provincias} provincias, ` +
-        `${summary.localidades} localidades y ${summary.entidades} entidades; ` +
+        `[CAN] Importación completada: ${summary.provinciasInsertadas} provincias, ` +
+        `${summary.localidadesInsertadas} localidades y ${summary.entidadesInsertadas} entidades; ` +
         `${summary.rechazados.length} rechazados.`
     );
 };
