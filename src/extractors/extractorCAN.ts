@@ -11,6 +11,19 @@ import type { IncidenciaExtractor, ResultadoExtractor } from './resultadoExtract
 import config from '../config/config';
 import {conseguirCoordenadasGPS} from '../robot/seleniumScraper'
 const VALOR_DESCONOCIDO = '_U';
+const PROVINCIAS_CANARIAS: Record<string, string> = {
+    '35': 'Las Palmas',
+    '38': 'Santa Cruz de Tenerife'
+};
+const PROVINCIA_POR_ISLA: Record<string, string> = {
+    TF: '38',
+    LP: '38',
+    LG: '38',
+    EH: '38',
+    GC: '35',
+    LZ: '35',
+    FV: '35'
+};
 
 interface RegistroCan {
     denominacion?: string;
@@ -19,13 +32,16 @@ interface RegistroCan {
     direccion_nombre_via?: string;
     direccion_numero?: string;
     direccion_complemento?: string;
+    direccion_provincia_id?: string;
     direccion_isla_nombre?: string;
+    direccion_isla_id?: string;
     telefono_1?: string;
     telefono_2?: string;
     pagina_web?: string;
     area_nombre?: string;
     subarea_nombre?: string;
     direccion_provincia_nombre?: string;
+    direccion_municipio_id?: string;
     direccion_municipio_nombre?: string;
 }
 
@@ -39,6 +55,29 @@ const imprimirRechazos = (rechazados: IncidenciaExtractor[]): void => {
     });
     if (rechazados.length > 20) {
         console.log(`[CAN] Rechazado: ... y ${rechazados.length - 20} más`);
+    }
+};
+
+const imprimirReparaciones = (reparaciones: IncidenciaExtractor[]): void => {
+    console.log(`[CAN] Reparaciones (${reparaciones.length}):`);
+    if (reparaciones.length === 0) {
+        console.log('[CAN] Sin reparaciones.');
+        return;
+    }
+    reparaciones.slice(0, 20).forEach(({ registro, motivo }) => {
+        console.log(orange(`[CAN] Reparado - ${registro}: ${motivo}`));
+    });
+    if (reparaciones.length > 20) {
+        console.log(`[CAN] Reparado: ... y ${reparaciones.length - 20} más`);
+    }
+};
+
+const imprimirDuplicados = (duplicados: IncidenciaExtractor[]): void => {
+    duplicados.slice(0, 20).forEach(({ registro, motivo }) => {
+        console.log(red(`[CAN] Rechazado por duplicado - ${registro}: ${motivo}`));
+    });
+    if (duplicados.length > 20) {
+        console.log(red(`[CAN] Rechazados por duplicado: ... y ${duplicados.length - 20} más`));
     }
 };
 
@@ -126,7 +165,11 @@ const obtenerAmbito = (area: string, subarea: string | undefined): Ambito => {
     throw new Error(`No existe un mapping de ambito para area "${area}" y subarea "${subarea ?? VALOR_DESCONOCIDO}".`);
 };
 
-const construirDireccion = (registro: RegistroCan, provincia: string, municipio: string): string => {
+const construirDireccion = (
+    registro: RegistroCan,
+    provincia: string | undefined,
+    municipio: string
+): string => {
     const via = [
         registro.direccion_tipo_via,
         registro.direccion_nombre_via,
@@ -140,14 +183,19 @@ const construirDireccion = (registro: RegistroCan, provincia: string, municipio:
     }
     const ubicacion = [
         municipio,
-        ...(normalizarCategoria(municipio) === normalizarCategoria(provincia) ? [] : [provincia])
+        copiarTextoOpcional(registro.direccion_isla_nombre),
+        ...(provincia && normalizarCategoria(municipio) !== normalizarCategoria(provincia) ? [provincia] : [])
     ]
+        .filter((value): value is string => value !== undefined)
         .join(', ');
 
     return [viaNormalizada, ubicacion].filter((value) => value !== '').join(', ');
 };
 
-const construirTextoCompuesto = (parte1: string | undefined, parte2: string | undefined): string => {
+const construirTextoCompuesto = (
+    parte1: string | undefined,
+    parte2: string | undefined
+): string | undefined => {
     const primerValor = copiarTextoOpcional(parte1);
     const segundoValor = copiarTextoOpcional(parte2);
     if (primerValor && segundoValor) {
@@ -159,7 +207,7 @@ const construirTextoCompuesto = (parte1: string | undefined, parte2: string | un
     if (segundoValor) {
         return segundoValor;
     }
-    return 'No disponible';
+    return undefined;
 };
 
 
@@ -170,24 +218,49 @@ interface DatosCanPreparados {
     codigoPostal: string;
     latitud: number;
     longitud: number;
-    descripcion: string;
-    contacto: string;
+    descripcion?: string;
+    contacto?: string;
     provincia: string;
     municipio: string;
     url?: string;
+    modificaciones: IncidenciaExtractor[];
 }
+
+const obtenerCodigoProvinciaCanaria = (registro: RegistroCan): string | undefined => {
+    const codigoIsla = registro.direccion_isla_id?.trim().toLocaleUpperCase('es');
+    if (codigoIsla && PROVINCIA_POR_ISLA[codigoIsla]) {
+        return PROVINCIA_POR_ISLA[codigoIsla];
+    }
+
+    const nombreIsla = normalizarCategoria(registro.direccion_isla_nombre);
+    if (['tenerife', 'la palma', 'la gomera', 'el hierro'].includes(nombreIsla)) return '38';
+    if (['gran canaria', 'lanzarote', 'fuerteventura'].includes(nombreIsla)) return '35';
+
+    const codigoFuente = registro.direccion_provincia_id?.trim();
+    if (codigoFuente && PROVINCIAS_CANARIAS[codigoFuente]) return codigoFuente;
+
+    const nombreFuente = normalizarCategoria(registro.direccion_provincia_nombre);
+    if (nombreFuente === 'las palmas') return '35';
+    if (nombreFuente === 'santa cruz de tenerife') return '38';
+
+    const codigoMunicipio = registro.direccion_municipio_id?.trim().slice(0, 2);
+    if (codigoMunicipio && PROVINCIAS_CANARIAS[codigoMunicipio]) return codigoMunicipio;
+    return undefined;
+};
 
 const prepararRegistroCan = async (
     registro: RegistroCan,
     indice: number
 ): Promise<DatosCanPreparados> => {
     const nombre = obtenerTextoObligatorio(registro.denominacion, 'denominacion', indice);
-    const provincia = obtenerTextoObligatorio(
-        registro.direccion_provincia_nombre,
-        'direccion_provincia_nombre',
-        indice,
-        true
-    );
+    const provinciaCodigoIndicada = obtenerCodigoProvinciaCanaria(registro);
+    const provinciaIndicada = provinciaCodigoIndicada
+        ? PROVINCIAS_CANARIAS[provinciaCodigoIndicada]
+        : undefined;
+    const provinciaIdFuente = registro.direccion_provincia_id?.trim();
+    const provinciaNombreFuente = normalizarCategoria(registro.direccion_provincia_nombre);
+    const codigoProvinciaNombreFuente = provinciaNombreFuente === 'las palmas' ? '35' :
+        provinciaNombreFuente === 'santa cruz de tenerife' ? '38' : undefined;
     const municipio = obtenerTextoObligatorio(
         registro.direccion_municipio_nombre,
         'direccion_municipio_nombre',
@@ -195,13 +268,52 @@ const prepararRegistroCan = async (
     );
     const area = obtenerTextoObligatorio(registro.area_nombre, 'area_nombre', indice);
     const ambito = obtenerAmbito(area, copiarTextoOpcional(registro.subarea_nombre));
-    const direccion = construirDireccion(registro, provincia, municipio);
-    const coordenadas = await conseguirCoordenadasGPS(direccion);
+    const direccionBusqueda = construirDireccion(registro, provinciaIndicada, municipio);
+    const coordenadas = await conseguirCoordenadasGPS(direccionBusqueda);
     const codigoPostal = coordenadas.codigo_postal?.trim() ?? '';
 
-    if (!/^\d{5}$/.test(codigoPostal) ||
-        (!codigoPostal.startsWith('35') && !codigoPostal.startsWith('38'))) {
+    if (!/^\d{5}$/.test(codigoPostal)) {
         throw new Error(`Código postal inválido o fuera de Canarias: "${codigoPostal}"`);
+    }
+    const codigoPostalProvincia = codigoPostal.slice(0, 2);
+    if (!PROVINCIAS_CANARIAS[codigoPostalProvincia]) {
+        throw new Error(`El código postal "${codigoPostal}" no pertenece a una provincia canaria.`);
+    }
+    if (provinciaCodigoIndicada && codigoPostalProvincia !== provinciaCodigoIndicada) {
+        throw new Error(
+            `El CP "${codigoPostal}" corresponde a ${PROVINCIAS_CANARIAS[codigoPostalProvincia]}, ` +
+            `pero la isla/provincia/códigos del registro indican ${provinciaIndicada}; ` +
+            `registro rechazado por incoherencia.`
+        );
+    }
+    const provinciaCodigo = provinciaCodigoIndicada ?? codigoPostalProvincia;
+    const provincia = PROVINCIAS_CANARIAS[provinciaCodigo];
+    const provinciaIdMapeada = PROVINCIAS_CANARIAS[provinciaIdFuente ?? ''];
+    const provinciaNombreMapeada = codigoProvinciaNombreFuente
+        ? PROVINCIAS_CANARIAS[codigoProvinciaNombreFuente]
+        : undefined;
+    const provinciasFuente = [provinciaIdMapeada, provinciaNombreMapeada]
+        .filter((nombre): nombre is string => nombre !== undefined);
+    const provinciaFuenteCorrecta = provinciasFuente.length > 0 &&
+        provinciasFuente.every((nombre) => nombre === provincia);
+    const modificaciones: IncidenciaExtractor[] = [];
+    if (!provinciaFuenteCorrecta) {
+        const provinciaOriginal = registro.direccion_provincia_nombre?.trim() || VALOR_DESCONOCIDO;
+        const metodoInferencia = provinciaCodigoIndicada
+            ? 'los datos de isla, provincia y municipio'
+            : `el CP geolocalizado ${codigoPostal}`;
+        modificaciones.push({
+            registro: nombre,
+            motivo: `Provincia ausente, desconocida o incoherente ("${provinciaOriginal}") → ${provincia}, inferida con ${metodoInferencia}.`
+        });
+    }
+    const codigoMunicipio = registro.direccion_municipio_id?.trim();
+    if (codigoMunicipio && /^(35|38)\d{3}$/.test(codigoMunicipio) &&
+        codigoMunicipio.slice(0, 2) !== provinciaCodigo) {
+        modificaciones.push({
+            registro: nombre,
+            motivo: `El código municipal ${codigoMunicipio} contradice la provincia ${provincia}; se conserva la provincia y localidad nominales y se ignora ese código.`
+        });
     }
 
     const longitud = coordenadas.longitud ? Number(coordenadas.longitud) : undefined;
@@ -211,6 +323,7 @@ const prepararRegistroCan = async (
         throw new Error('No se obtuvieron coordenadas válidas');
     }
 
+    const direccion = construirDireccion(registro, provincia, municipio);
     return {
         nombre,
         ambito,
@@ -222,7 +335,8 @@ const prepararRegistroCan = async (
         contacto: construirTextoCompuesto(registro.telefono_1, registro.telefono_2),
         provincia,
         municipio,
-        url: normalizarUrl(registro.pagina_web)
+        url: normalizarUrl(registro.pagina_web),
+        modificaciones
     };
 };
 
@@ -259,8 +373,8 @@ const guardarRegistroCan = async (
             codigo_postal: datos.codigoPostal,
             longitud: datos.longitud,
             latitud: datos.latitud,
-            descripcion: datos.descripcion,
-            contacto: datos.contacto,
+            ...(datos.descripcion ? { descripcion: datos.descripcion } : {}),
+            ...(datos.contacto ? { contacto: datos.contacto } : {}),
             localidad: localidad._id,
             ...(datos.url ? { URL: datos.url } : {})
         });
@@ -274,6 +388,18 @@ const guardarRegistroCan = async (
         if (idProvinciaNueva) await Provincia.deleteOne({ _id: idProvinciaNueva }).exec();
         throw error;
     }
+};
+
+const obtenerClaveDuplicado = (registro: RegistroCan): string | undefined => {
+    const numeroRegistro = copiarTextoOpcional(registro.numero_registro);
+    if (numeroRegistro) return `registro:${numeroRegistro.toLocaleUpperCase('es')}`;
+
+    const nombre = copiarTextoOpcional(registro.denominacion);
+    const municipio = copiarTextoOpcional(registro.direccion_municipio_nombre);
+    if (nombre && municipio) {
+        return `nombre-localidad:${normalizarCategoria(nombre)}|${normalizarCategoria(municipio)}`;
+    }
+    return undefined;
 };
 
 export const extractCAN = async (
@@ -291,6 +417,7 @@ export const extractCAN = async (
     }
     const records = parsed as RegistroCan[];
     if (options.clearDatabase === true) await vaciarBaseDatos();
+    const registrosVistos = new Set<string>();
 
     const summary: ResultadoExtractor = {
         extractor: 'CAN',
@@ -303,27 +430,46 @@ export const extractCAN = async (
     };
 
     for (const [index, record] of records.entries()) {
+        const registro = record.denominacion?.trim() || `registro ${index + 1} (sin denominación)`;
+        const claveDuplicado = obtenerClaveDuplicado(record);
+        if (claveDuplicado && registrosVistos.has(claveDuplicado)) {
+            summary.duplicados.push({
+                registro,
+                motivo: 'Registro repetido en el fichero de origen.'
+            });
+            continue;
+        }
+
         try {
         const datos = await prepararRegistroCan(record, index);
         const resultado = await guardarRegistroCan(datos);
+        if (claveDuplicado) registrosVistos.add(claveDuplicado);
+        summary.modificaciones.push(...datos.modificaciones);
         if (resultado.provinciaNueva) summary.provinciasInsertadas += 1;
         if (resultado.localidadNueva) summary.localidadesInsertadas += 1;
         summary.entidadesInsertadas += 1;
         console.log(green(`[CAN] Entidad insertada: "${datos.nombre}"`));
         } catch (error: unknown) {
             const message = error instanceof Error ? error.message : String(error);
-            const registro = record.denominacion?.trim() || `registro ${index + 1} (sin denominación)`;
-            summary.rechazados.push({ registro, motivo: message });
-            console.warn(red(`[CAN] Rechazado - ${registro}: ${message}`));
+            if (message.startsWith('Entidad duplicada:')) {
+                if (claveDuplicado) registrosVistos.add(claveDuplicado);
+                summary.duplicados.push({ registro, motivo: message });
+            } else {
+                summary.rechazados.push({ registro, motivo: message });
+                console.warn(red(`[CAN] Rechazado - ${registro}: ${message}`));
+            }
         }
     }
 
     console.log(
         `[CAN] Resumen: ${summary.entidadesInsertadas} entidades, ` +
         `${summary.localidadesInsertadas} localidades y ${summary.provinciasInsertadas} provincias insertadas; ` +
-        `${summary.modificaciones.length} modificaciones y ${summary.rechazados.length} rechazados.`
+        `${summary.modificaciones.length} reparaciones, ${summary.rechazados.length} rechazados ` +
+        `y ${summary.duplicados.length} duplicados.`
     );
+    imprimirReparaciones(summary.modificaciones);
     imprimirRechazos(summary.rechazados);
+    imprimirDuplicados(summary.duplicados);
     return summary;
 };
 
