@@ -3,9 +3,6 @@ import Entidad, { Ambito, ambitos } from '../../models/Entidad';
 import Localidad from '../../models/Localidad';
 import Provincia from '../../models/Provincia';
 
-// ---------- Utilidades ----------
-
-/** Escapa caracteres especiales para que el texto del usuario no rompa la regex. */
 const escaparRegex = (texto: string): string => texto.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const letrasConTilde: Record<string, string> = {
@@ -19,30 +16,23 @@ const regexFlexible = (texto: string): RegExp => {
     return new RegExp(patron, 'i');
 };
 
-/** Devuelve el parámetro limpio, o undefined si no viene o está vacío. */
 const leerParametro = (valor: unknown): string | undefined => {
     if (typeof valor !== 'string') return undefined;
     const limpio = valor.trim();
     return limpio.length > 0 ? limpio : undefined;
 };
 
-// ---------- Controladores ----------
-
-/** GET /api/busqueda/tipos → opciones del desplegable "Tipo". */
 export const getTipos: RequestHandler = (_req, res) => {
     res.json({ tipos: ambitos });
 };
 
-/** GET /api/busqueda/entidades?localidad=&codigo_postal=&provincia=&tipo= */
 export const buscarEntidades: RequestHandler = async (req, res, next) => {
     try {
-        // 1. Leer parámetros
         const localidad = leerParametro(req.query.localidad);
         const provincia = leerParametro(req.query.provincia);
         const codigoPostal = leerParametro(req.query.codigo_postal);
         const tipo = leerParametro(req.query.tipo)?.toUpperCase();
 
-        // 2. Validar
         const errores: string[] = [];
         if (codigoPostal !== undefined && !/^\d{1,5}$/.test(codigoPostal)) {
             errores.push('codigo_postal debe contener entre 1 y 5 dígitos.');
@@ -55,7 +45,6 @@ export const buscarEntidades: RequestHandler = async (req, res, next) => {
             return;
         }
 
-        // 3. Construir el filtro
         const filtro: Record<string, unknown> = {};
         if (codigoPostal) filtro.codigo_postal = { $regex: `^${codigoPostal}` };
         if (tipo) filtro.ambito = tipo;
@@ -73,14 +62,12 @@ export const buscarEntidades: RequestHandler = async (req, res, next) => {
             filtro.localidad = { $in: idsLocalidad };
         }
 
-        // 4. Consultar (populate trae los nombres de localidad y provincia)
         const entidades = await Entidad.find(filtro)
             .populate({ path: 'localidad', select: 'nombre provincia', populate: { path: 'provincia', select: 'nombre' } })
             .sort({ nombre: 1 })
             .lean()
             .exec();
 
-        // 5. Dar forma a la respuesta
         const resultados = entidades.map((e) => {
             const loc = e.localidad as unknown as { nombre: string; provincia?: { nombre: string } } | null;
             return {
