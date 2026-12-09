@@ -1,0 +1,105 @@
+<%#
+  Vista: Carga del almacén de datos.
+  Envía el formulario a POST /cargar (Cargar) y POST /cargar/borrar (Borrar almacén).
+  Campos enviados: cat, cv, can con valor "true" si están marcados.
+
+  Variables opcionales que puede pasar el controlador con res.render('home', {...}):
+    error      -> string. Se muestra en rojo.
+    mensaje    -> string. Ej.: 'Almacén de datos borrado'.
+    resultados -> array, una entrada por fuente:
+      [{
+        fuente: 'Catalunya',
+        cargados: 12,                              // o "entidades", como en los resúmenes de los extractores
+        reparados?:  [{ registro, motivo }],
+        rechazados?: [{ registro, motivo }],
+        duplicados?: [{ registro, motivo }]
+      }]
+%>
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Carga del almacén de datos</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="/css/carga.css">
+</head>
+<body>
+<main class="carga">
+    <h1>Carga del almacén de datos</h1>
+
+    <form id="form-carga" action="/cargar" method="POST">
+        <fieldset class="fuentes">
+            <legend>Seleccione fuente:</legend>
+            <div class="fuentes-opciones">
+                <label>
+                    <input type="checkbox" id="seleccionar-todas"> Seleccionar todas
+                </label>
+                <label>
+                    <input type="checkbox" class="fuente" name="cat" value="true"> Catalunya
+                </label>
+                <label>
+                    <input type="checkbox" class="fuente" name="cv" value="true"> Comunitat Valenciana
+                </label>
+                <label>
+                    <input type="checkbox" class="fuente" name="can" value="true"> Canarias
+                </label>
+            </div>
+        </fieldset>
+
+        <div class="acciones">
+            <button type="reset" class="btn btn-cancelar">Cancelar</button>
+            <button type="submit" class="btn btn-cargar" id="btn-cargar">Cargar</button>
+            <button type="submit" class="btn btn-borrar" id="btn-borrar" formaction="/cargar/borrar">Borrar almacén de datos</button>
+        </div>
+    </form>
+
+    <section class="resultados">
+        <h2>Resultados de la carga:</h2>
+        <div id="resultados" class="resultados-caja" aria-live="polite">
+            <% if (locals.error) { %>
+                <p class="resultado-error"><%= error %></p>
+            <% } %>
+
+            <% if (locals.mensaje) { %>
+                <p class="resultado-mensaje"><%= mensaje %></p>
+            <% } %>
+
+            <% if (Array.isArray(locals.resultados) && resultados.length > 0) { %>
+                <% resultados.forEach((r) => { %>
+                    <% const cargados = r.cargados ?? r.entidades ?? 0; %>
+                    <article class="resultado-fuente">
+                        <h3><%= r.fuente %></h3>
+                        <p>Número de registros cargados correctamente: <strong><%= cargados %></strong></p>
+
+                        <% [
+                            ['reparados', 'Registros con errores y reparados'],
+                            ['rechazados', 'Registros con errores y rechazados'],
+                            ['duplicados', 'Registros duplicados']
+                        ].forEach(([campo, titulo]) => { %>
+                            <% const lista = Array.isArray(r[campo]) ? r[campo] : []; %>
+                            <% if (lista.length > 0) { %>
+                                <details class="incidencias incidencias-<%= campo %>">
+                                    <summary><%= titulo %> (<%= lista.length %>)</summary>
+                                    <ul>
+                                        <% lista.forEach((inc) => { %>
+                                            <li><strong><%= inc.registro %></strong> — <%= inc.motivo %></li>
+                                        <% }) %>
+                                    </ul>
+                                </details>
+                            <% } %>
+                        <% }) %>
+                    </article>
+                <% }) %>
+            <% } %>
+
+            <% if (!locals.error && !locals.mensaje && !(Array.isArray(locals.resultados) && resultados.length > 0)) { %>
+                <p class="resultado-vacio">Todavía no se ha realizado ninguna carga.</p>
+            <% } %>
+        </div>
+    </section>
+</main>
+
+<script src="/js/carga.js"></script>
+</body>
+</html>
