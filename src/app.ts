@@ -34,4 +34,4 @@ app.use('/api', (err: unknown, _req: express.Request, res: express.Response, _ne
     res.status(500).json({ error: 'Error interno del servidor.' });
 });
 
-module.exports = app;
+export default app;

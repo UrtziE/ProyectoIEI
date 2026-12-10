@@ -8,12 +8,18 @@ import proj4 from 'proj4';
 import connectDB from '../config/database';
 import config from '../config/config';
 import { conseguirCodigoPostalPorCoordenadas } from '../robot/seleniumScraper';
-import { green, red } from '../utils/terminalOutput';
+import { green, orange, red } from '../utils/terminalOutput';
 import { normalizarUrl } from '../utils/normalizarUrl';
 import type { IncidenciaExtractor, ResultadoExtractor } from './resultadoExtractor';
 
 
-const PREFIJOS_CP_CV = ['03', '12', '46'];
+// Nombre canónico de cada provincia valenciana según el prefijo de su código postal.
+const PROVINCIA_POR_PREFIJO_CP: Record<string, string> = {
+    '03': 'Alacant/Alicante',
+    '12': 'Castelló/Castellón',
+    '46': 'València/Valencia'
+};
+const PREFIJOS_CP_CV = Object.keys(PROVINCIA_POR_PREFIJO_CP);
 const UTM_CV = 'EPSG:25830';
 const WGS84 = 'EPSG:4326';
 proj4.defs(UTM_CV, '+proj=utm +zone=30 +ellps=GRS80 +units=m +no_defs +type=crs');
@@ -34,6 +40,14 @@ function normalizarTexto(texto: string): string {
         .toLocaleUpperCase('es-ES')      // mayúsculas (collate español)
         .normalize('NFD')                // separa la Ó en "O" + marca de tilde (combining char)
         .replace(/[\u0300-\u036f]/g, ''); // elimina esas marcas → "Ó" queda como "O"
+}
+
+// La fuente puede traer la provincia con nombre valenciano y castellano ("València/Valencia"),
+// con solo uno de ellos, o con el nombre equivocado (caso Dénia). Se comparan todas las variantes.
+function provinciaCoincide(valor: string, esperada: string): boolean {
+    const partes = (texto: string): string[] => normalizarTexto(texto).split('/').map((parte) => parte.trim());
+    const partesEsperadas = partes(esperada);
+    return partes(valor).some((parte) => partesEsperadas.includes(parte));
 }
 
 function construirDescripcion(registro: Record<string, string>): string {
@@ -59,6 +73,7 @@ function construirContacto(registro: Record<string, string>): string {
 interface Coordenadas {
     latitud: number;
     longitud: number;
+    reparaciones: string[];
 }
 
 const imprimirRechazos = (rechazados: IncidenciaExtractor[]): void => {
@@ -70,22 +85,37 @@ const imprimirRechazos = (rechazados: IncidenciaExtractor[]): void => {
     }
 };
 
+// Apartado de reparados del informe: usamos modificaciones (mismo contrato que CAT).
+const imprimirReparados = (reparados: IncidenciaExtractor[]): void => {
+    reparados.slice(0, 20).forEach(({ registro, motivo }) => {
+        console.log(orange(`[extractorCV] Reparado - ${registro}: ${motivo}`));
+    });
+    if (reparados.length > 20) {
+        console.log(`[extractorCV] Reparado: ... y ${reparados.length - 20} más`);
+    }
+};
+
 
 function convertirCoordenadasCSV(registro: Record<string, string>): Coordenadas | null {
-    const parsear = (valor: string | undefined): number => {
+    const reparaciones: string[] = [];
+    const parsear = (valor: string | undefined, campo: string): number => {
         if (!valor?.trim()) return NaN;
+        const original = valor.trim();
         // El CSV contiene algún valor numérico con coma decimal (por ejemplo "4333847,00").
-        const normalizado = valor.trim().replace(',', '.');
+        const normalizado = original.replace(',', '.');
+        if (original.includes(',') && /^[-+]?\d+(\.\d+)?$/.test(normalizado)) {
+            reparaciones.push(`Coordenada UTM ${campo} "${original}" normalizada a "${normalizado}"`);
+        }
         return /^[-+]?\d+(\.\d+)?$/.test(normalizado) ? Number(normalizado) : NaN;
     };
-    const x = parsear(registro.x_25830);
-    const y = parsear(registro.y_25830);
+    const x = parsear(registro.x_25830, 'x_25830');
+    const y = parsear(registro.y_25830, 'y_25830');
     if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
 
     const [longitud, latitud] = proj4(UTM_CV, WGS84, [x, y]);
     if (!Number.isFinite(latitud) || !Number.isFinite(longitud) ||
         latitud < -90 || latitud > 90 || longitud < -180 || longitud > 180) return null;
-    return { latitud, longitud };
+    return { latitud, longitud, reparaciones };
 }
 
 export async function extraer(fuente: Record<string, string>[]): Promise<ResultadoExtractor> {
@@ -136,10 +166,21 @@ export async function extraer(fuente: Record<string, string>[]): Promise<Resulta
             );
             continue;
         }
+        const provinciaDesdeCP = PROVINCIA_POR_PREFIJO_CP[codigoPostalRegistro.slice(0, 2)];
+        const provinciaFuente = registro.provincia?.trim() || 'sin provincia';
+        const reparaciones = [...coordenadas.reparaciones];
+        const corregirProvincia = provinciaDesdeCP !== undefined && !provinciaCoincide(provinciaFuente, provinciaDesdeCP);
+        if (corregirProvincia) {
+            reparaciones.push(
+                `Provincia "${provinciaFuente}" corregida a "${provinciaDesdeCP}" según el código postal ${codigoPostalRegistro}`
+            );
+        }
+        const nombreProvincia = corregirProvincia ? provinciaDesdeCP : provinciaFuente;
+
         const url = normalizarUrl(registro.web);
 
-        const provinciaExistente = await Provincia.findOne({ nombre: registro.provincia }).exec();
-        const provincia = provinciaExistente ?? await Provincia.create({ nombre: registro.provincia });
+        const provinciaExistente = await Provincia.findOne({ nombre: nombreProvincia }).exec();
+        const provincia = provinciaExistente ?? await Provincia.create({ nombre: nombreProvincia });
         if (!provinciaExistente) provinciaNueva = provincia._id;
 
         const localidadExistente = await Localidad.findOne({
@@ -167,6 +208,10 @@ export async function extraer(fuente: Record<string, string>[]): Promise<Resulta
             ...(url ? { URL: url } : {}),
             localidad: localidad!._id
         });
+        // Solo se anota la reparación si el registro llega a guardarse (misma regla que CAT).
+        for (const motivo of reparaciones) {
+            resumen.modificaciones.push({ registro: registro.nombre || 'sin nombre', motivo });
+        }
         if (provinciaNueva) resumen.provinciasInsertadas += 1;
         if (localidadNueva) resumen.localidadesInsertadas += 1;
         resumen.entidadesInsertadas += 1;
@@ -182,8 +227,9 @@ export async function extraer(fuente: Record<string, string>[]): Promise<Resulta
     console.log(
         `[extractorCV] Resumen: ${resumen.entidadesInsertadas} entidades, ` +
         `${resumen.localidadesInsertadas} localidades y ${resumen.provinciasInsertadas} provincias insertadas; ` +
-        `${resumen.modificaciones.length} modificaciones y ${resumen.rechazados.length} rechazados.`
+        `${resumen.modificaciones.length} reparados y ${resumen.rechazados.length} rechazados.`
     );
+    imprimirReparados(resumen.modificaciones);
     imprimirRechazos(resumen.rechazados);
     return resumen;
 }
@@ -210,6 +256,10 @@ if(require.main === module){
             await connectDB();
             const entidades = await extractCV();
             console.log(`[extractorCV] ${entidades.entidadesInsertadas} entidades insertadas`);
+            console.log(
+                `[extractorCV] Reparados: ${entidades.modificaciones.length}, ` +
+                `rechazados: ${entidades.rechazados.length}`
+            );
         } catch(error) {
             console.error('[extractorCV] Error:', error);
             process.exitCode = 1;
