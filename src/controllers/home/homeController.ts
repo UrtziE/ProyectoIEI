@@ -12,5 +12,5 @@ export const getHomePage: RequestHandler = async (_req, res, next) => {
 };
 
 export const getCargaPage: RequestHandler = async (_req, res, next) => {
-            res.render('home');
+            res.render('carga');
 };
