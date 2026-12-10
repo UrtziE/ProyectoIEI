@@ -300,11 +300,11 @@ const prepararRegistroCan = async (
     if (!provinciaFuenteCorrecta) {
         const provinciaOriginal = registro.direccion_provincia_nombre?.trim() || VALOR_DESCONOCIDO;
         const metodoInferencia = provinciaCodigoIndicada
-            ? 'los datos de isla, provincia y municipio'
-            : `el CP geolocalizado ${codigoPostal}`;
+            ? 'la información local de isla, provincia y municipio'
+            : 'el diccionario local de códigos postales';
         modificaciones.push({
             registro: nombre,
-            motivo: `Provincia ausente, desconocida o incoherente ("${provinciaOriginal}") → ${provincia}, inferida con ${metodoInferencia}.`
+            motivo: `Provincia ausente, desconocida o incoherente ("${provinciaOriginal}") → ${provincia}, corregida mediante ${metodoInferencia}.`
         });
     }
     const codigoMunicipio = registro.direccion_municipio_id?.trim();
