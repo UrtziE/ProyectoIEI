@@ -7,6 +7,13 @@ interface InfoGeocodificada {
   latitud: string;
   longitud: string;
 }
+
+const cargarMapa = async (driver: WebDriver): Promise<void> => {
+    const mapa = await driver.findElement(By.id('map_canvas'));
+    await driver.executeScript("arguments[0].scrollIntoView({ block: 'center' });", mapa);
+    await driver.wait(until.elementLocated(By.css('#map_canvas .mapboxgl-canvas')), 15000);
+};
+
 const buscarCoordenadasGPS = async function buscarCoordenadasGPS(direccion: string) {
      let driver: WebDriver | null = null;
     console.log(`[GPS] Buscando dirección: ${direccion}`);
@@ -36,6 +43,7 @@ chromeOptions.setChromeLogFile('NUL');
         await driver.manage().window().maximize();
         await driver.manage().setTimeouts({ pageLoad: 20000, script: 10000, implicit: 5000 });
         await driver.get('https://www.coordenadas-gps.com/');
+        await cargarMapa(driver);
         try {
             const btnCookies = await driver.wait(until.elementLocated(By.css('.fc-cta-consent')), 5000);
             if (await btnCookies.isDisplayed()) {
@@ -126,6 +134,7 @@ const buscarCodigoPostalPorCoordenadas = async (latitud: number, longitud: numbe
         await driver.manage().window().maximize();
         await driver.manage().setTimeouts({ pageLoad: 20000, script: 10000, implicit: 5000 });
         await driver.get('https://www.coordenadas-gps.com/');
+        await cargarMapa(driver);
         try {
             const btnCookies = await driver.wait(until.elementLocated(By.css('.fc-cta-consent')), 5000);
             if (await btnCookies.isDisplayed()) await btnCookies.click();
