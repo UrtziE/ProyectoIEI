@@ -3,7 +3,7 @@ import connectDB from '../config/database';
 import Entidad, { Ambito } from '../models/Entidad';
 import Localidad from '../models/Localidad';
 import Provincia from '../models/Provincia';
-import { conseguirCoordenadasGPS } from '../robot/seleniumScraper';
+import { conseguirCodigoPostalPorCoordenadas, conseguirCoordenadasGPS } from '../robot/seleniumScraper';
 import config from '../config/config';
 import { clasificarAmbitosConIA } from '../utils/clasificarAmbito';
 import { green, orange, red } from '../utils/terminalOutput';
@@ -18,6 +18,10 @@ const PROVINCIA_POR_PREFIJO_POSTAL: Record<string, string> = {
     '25': 'Lleida',
     '43': 'Tarragona'
 };
+
+const PREFIJO_POSTAL_POR_PROVINCIA: Record<string, string> = Object.fromEntries(
+    Object.entries(PROVINCIA_POR_PREFIJO_POSTAL).map(([prefijo, provincia]) => [provincia, prefijo])
+);
 
 interface CampoConvertido {
     content?: string;
@@ -51,6 +55,14 @@ interface RegistroCatPreparado {
     municipio: string;
     codigoPostal: string;
     codigoPostalOriginal: string;
+    /** Provincia de la que el municipio es capital (Barcelona, Girona, Lleida o Tarragona), si lo es. */
+    provinciaMunicipio?: string;
+    /** Por qué se descartó el CP de origen, si se descartó. */
+    motivoCPDescartado?: string;
+    /** Reparaciones hechas al preparar el registro; se informan solo si la entidad llega a insertarse. */
+    reparaciones: string[];
+    /** Claves (nº de registro y nombre+municipio) con las que se detectan duplicados dentro del fichero. */
+    clavesDuplicado: string[];
     direccion: string;
     url?: string;
     contacto?: string;
@@ -85,6 +97,13 @@ const normalizarClave = (value: string): string => value
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]+/g, '');
+
+/** Clave para comparar municipios sin artículo: "Hospitalet de Llobregat(L')" y "L'Hospitalet de Llobregat" dan la misma. */
+const claveMunicipio = (municipio: string): string => normalizarClave(
+    municipio
+        .replace(/\s*\((?:l['’]|la|el|les|els)\)\s*$/i, '')
+        .replace(/^\s*(?:l['’]\s*|(?:la|el|les|els)\s+)/i, '')
+);
 
 const municipioUsadoEnBusqueda = (municipio: string): string => {
     const tieneArticuloFinal = /\s*\(l'\)\s*$/i.test(municipio);
@@ -193,8 +212,6 @@ const obtenerAmbito = (nombre: string): Ambito | undefined => {
 /** Prepara y valida registros sin consultar MongoDB ni iniciar el navegador. */
 const prepararRegistros = (records: RegistroCat[], summary: ResumenImportacionCat): RegistroCatPreparado[] => {
     const prepared: RegistroCatPreparado[] = [];
-    const seenRegistration = new Set<string>();
-    const seenNameAndTown = new Set<string>();
 
     records.forEach((record, index) => {
         const nombre = obtenerValorOpcional(record.nombre);
@@ -213,6 +230,8 @@ const prepararRegistros = (records: RegistroCat[], summary: ResumenImportacionCa
         const postal = normalizarCodigoPostal(record.codigoPostal);
         const originalCP = obtenerValorOpcional(record.codigoPostal) ?? '';
         let codigoPostal = postal.cp ?? '';
+        let motivoCPDescartado: string | undefined;
+        const reparaciones: string[] = [];
         const provinciaMunicipio = Object.values(PROVINCIA_POR_PREFIJO_POSTAL)
             .find((provincia) => normalizarClave(provincia) === normalizarClave(municipio));
         const provinciaCodigoPostal = codigoPostal
@@ -220,40 +239,32 @@ const prepararRegistros = (records: RegistroCat[], summary: ResumenImportacionCa
             : undefined;
 
         if (codigoPostal && provinciaMunicipio && provinciaCodigoPostal !== provinciaMunicipio) {
-            console.warn(red(
-                `[CAT] El código postal ${codigoPostal} no pertenece al municipio ${municipio}; se buscará el CP con las coordenadas GPS.`
-            ));
-            summary.modificaciones.push({
-                registro: label,
-                motivo: `El CP ${codigoPostal} no corresponde al municipio ${municipio}; se buscará otro con GPS`
-            });
+            motivoCPDescartado = `El CP "${originalCP}" es de ${provinciaCodigoPostal} y no corresponde al municipio ${municipio}`;
             codigoPostal = '';
-        }
-        if (originalCP && !postal.cp) {
-            console.warn(red(
-                `[CAT] El código postal "${originalCP}" no coincide con el municipio "${municipio}" o no es válido para Cataluña; se buscará el CP con las coordenadas GPS.`
-            ));
+        } else if (originalCP && !postal.cp) {
+            motivoCPDescartado = `El CP "${originalCP}" no es válido para Cataluña`;
         } else if (postal.cp && postal.cp !== originalCP.replace(/\D/g, '')) {
-            summary.modificaciones.push({ registro: label, motivo: `Código postal "${originalCP}" normalizado a "${postal.cp}"` });
+            reparaciones.push(`Código postal "${originalCP}" normalizado a "${postal.cp}"`);
+        }
+        if (motivoCPDescartado) {
+            console.warn(orange(`[CAT] ${label}: ${motivoCPDescartado}; se buscará el CP con las coordenadas GPS.`));
         }
 
+        // El duplicado no se decide aquí: solo lo es si una aparición anterior llegó a insertarse.
         const registration = obtenerValorOpcional(record.numeroRegistro);
-        const registrationKey = registration ? normalizarClave(registration) : undefined;
-        const entityKey = `${normalizarClave(nombre)}|${normalizarClave(municipio)}`;
-        if ((registrationKey && seenRegistration.has(registrationKey)) || seenNameAndTown.has(entityKey)) {
-            summary.duplicados.push({ registro: label, motivo: 'Registro duplicado dentro del fichero' });
-            console.warn(red(`[CAT] Duplicado - ${label}: Registro duplicado dentro del fichero`));
-            return;
-        }
-        if (registrationKey) seenRegistration.add(registrationKey);
-        seenNameAndTown.add(entityKey);
+        const clavesDuplicado = [`entidad:${normalizarClave(nombre)}|${claveMunicipio(municipio)}`];
+        if (registration) clavesDuplicado.push(`registro:${normalizarClave(registration)}`);
 
         prepared.push({
+            clavesDuplicado,
             nombre,
             municipio,
             provincia: codigoPostal ? PROVINCIA_POR_PREFIJO_POSTAL[codigoPostal.slice(0, 2)] : '',
             codigoPostal,
             codigoPostalOriginal: originalCP,
+            provinciaMunicipio,
+            motivoCPDescartado,
+            reparaciones,
             direccion,
             url: normalizarUrl(record.web),
             contacto: construirContacto(record),
@@ -270,16 +281,13 @@ interface Coordenadas {
     codigoPostal?: string;
 }
 
-const obtenerCoordenadas = async (record: RegistroCatPreparado): Promise<Coordenadas | undefined> => {
-    const direccionNormalizada = normalizarDireccion(record.direccion);
-    if (direccionNormalizada !== record.direccion) {
-        console.log(orange(
-            `[CAT] Dirección adaptada para la búsqueda: "${record.direccion}" -> "${direccionNormalizada}"`
-        ));
-    }
-    const municipioNormalizado = municipioUsadoEnBusqueda(record.municipio);
-    const postal = record.codigoPostal ? `${record.codigoPostal} ` : '';
-    const address = `${direccionNormalizada}, ${postal}${municipioNormalizado}, España`;
+const obtenerCoordenadas = async (
+    direccionBusqueda: string,
+    municipio: string,
+    codigoPostal?: string
+): Promise<Coordenadas | undefined> => {
+    const postal = codigoPostal ? `${codigoPostal} ` : '';
+    const address = `${direccionBusqueda}, ${postal}${municipioUsadoEnBusqueda(municipio)}, España`;
     try {
         const result = await conseguirCoordenadasGPS(address);
         const latitud = Number(result.latitud);
@@ -288,7 +296,7 @@ const obtenerCoordenadas = async (record: RegistroCatPreparado): Promise<Coorden
             return undefined;
         }
         if (latitud < -90 || latitud > 90 || longitud < -180 || longitud > 180) return undefined;
-        const codigoPostalGPS = normalizarCodigoPostal(result.codigo_postal).cp;
+        const codigoPostalGPS = /^\d{5}$/.test(result.codigo_postal) ? result.codigo_postal : undefined;
         return {
             latitud,
             longitud,
@@ -297,6 +305,123 @@ const obtenerCoordenadas = async (record: RegistroCatPreparado): Promise<Coorden
     } catch {
         return undefined;
     }
+};
+
+/**
+ * Comprueba el CP obtenido con GPS (solo se usa cuando la entidad no trae un CP válido)
+ * contra los datos de la entidad: debe ser catalán y, si el municipio es capital de
+ * provincia, de esa capital. No se mira la dirección que devuelve la web.
+ * Devuelve el motivo de la incoherencia, o undefined si el CP es válido.
+ */
+const comprobarCodigoPostalGPS = (cp: string | undefined, record: RegistroCatPreparado): string | undefined => {
+    if (!cp) return 'El GPS no devolvió un código postal válido';
+
+    const provinciaGPS = PROVINCIA_POR_PREFIJO_POSTAL[cp.slice(0, 2)];
+    if (!provinciaGPS) return `El CP devuelto por GPS ("${cp}") no es de una provincia catalana`;
+
+    if (record.provinciaMunicipio) {
+        if (provinciaGPS !== record.provinciaMunicipio) {
+            return `El CP devuelto por GPS ("${cp}") es de ${provinciaGPS}, pero ${record.municipio} es de ${record.provinciaMunicipio}`;
+        }
+        // En España, los CP de la capital de provincia tienen un 0 como tercera cifra
+        // (08001-08042 Barcelona); el resto de municipios, no (08226 Terrassa).
+        if (cp[2] !== '0') return `El CP devuelto por GPS (${cp}) no es de la ciudad de ${record.municipio}`;
+    }
+    return undefined;
+};
+
+/**
+ * Si el CP de origen se descartó y el municipio es capital de provincia, propone el CP con
+ * el prefijo de su provincia y las tres últimas cifras originales (17012 -> 08012 para
+ * Barcelona). Solo se usa para orientar la búsqueda: el resultado se valida igualmente.
+ */
+const codigoPostalCandidato = (record: RegistroCatPreparado): string | undefined => {
+    if (record.codigoPostal || !record.provinciaMunicipio) return undefined;
+    const digitos = record.codigoPostalOriginal.replace(/\D/g, '');
+    const prefijo = PREFIJO_POSTAL_POR_PROVINCIA[record.provinciaMunicipio];
+    if (digitos.length !== 5 || !prefijo) return undefined;
+    const candidato = `${prefijo}${digitos.slice(2)}`;
+    return candidato[2] === '0' ? candidato : undefined;
+};
+
+/** La web de GPS a veces da coordenadas sin CP (p. ej. en plazas): se busca por coordenadas. */
+const completarCodigoPostal = async (
+    coordenadas: Coordenadas,
+    record: RegistroCatPreparado
+): Promise<string | undefined> => {
+    console.warn(orange(
+        `[CAT] El GPS no devolvió CP para "${record.nombre}"; se busca por coordenadas.`
+    ));
+    const codigoPostalInverso = await conseguirCodigoPostalPorCoordenadas(coordenadas.latitud, coordenadas.longitud);
+    return /^\d{5}$/.test(codigoPostalInverso) ? codigoPostalInverso : undefined;
+};
+
+interface UbicacionCat {
+    latitud: number;
+    longitud: number;
+    codigoPostal: string;
+    provincia: string;
+    reparacion?: string;
+}
+
+/**
+ * Geocodifica el registro con su dirección, CP y municipio. Si el CP de origen es válido,
+ * se busca con él y se guarda tal cual: del GPS solo se toman las coordenadas. Si no lo es,
+ * se prueba el CP candidato y luego ningún CP, y se acepta el primer CP del GPS coherente
+ * con el municipio; si ninguno lo es, devuelve el motivo del rechazo (R5).
+ */
+const geolocalizarRegistro = async (
+    record: RegistroCatPreparado
+): Promise<UbicacionCat | { motivoRechazo: string }> => {
+    const direccionBusqueda = normalizarDireccion(record.direccion);
+    if (direccionBusqueda !== record.direccion) {
+        console.log(orange(
+            `[CAT] Dirección adaptada para la búsqueda: "${record.direccion}" -> "${direccionBusqueda}"`
+        ));
+    }
+
+    const candidato = codigoPostalCandidato(record);
+    const codigosPostalesBusqueda: Array<string | undefined> = [];
+    if (record.codigoPostal) codigosPostalesBusqueda.push(record.codigoPostal);
+    if (candidato) codigosPostalesBusqueda.push(candidato);
+    codigosPostalesBusqueda.push(undefined);
+
+    let ultimaIncoherencia: string | undefined;
+    for (const codigoPostalBusqueda of codigosPostalesBusqueda) {
+        if (codigoPostalBusqueda && codigoPostalBusqueda === candidato) {
+            console.log(orange(
+                `[CAT] Se prueba el CP ${candidato} (prefijo de ${record.provinciaMunicipio} con las cifras del CP "${record.codigoPostalOriginal}").`
+            ));
+        }
+        const coordenadas = await obtenerCoordenadas(direccionBusqueda, record.municipio, codigoPostalBusqueda);
+        if (!coordenadas) continue;
+
+        // CP de origen válido: se conserva y no se compara con lo que devuelva la web.
+        if (record.codigoPostal && codigoPostalBusqueda === record.codigoPostal) {
+            return {
+                latitud: coordenadas.latitud,
+                longitud: coordenadas.longitud,
+                codigoPostal: record.codigoPostal,
+                provincia: record.provincia
+            };
+        }
+
+        const codigoPostal = coordenadas.codigoPostal ?? await completarCodigoPostal(coordenadas, record);
+        const incoherencia = comprobarCodigoPostalGPS(codigoPostal, record);
+        if (incoherencia || !codigoPostal) {
+            ultimaIncoherencia = incoherencia;
+            console.warn(orange(`[CAT] Resultado GPS descartado para "${record.nombre}": ${incoherencia}`));
+            continue;
+        }
+
+        const provincia = PROVINCIA_POR_PREFIJO_POSTAL[codigoPostal.slice(0, 2)];
+        const causa = record.motivoCPDescartado ?? 'Código postal vacío en origen';
+        const reparacion = `${causa}; se usa el CP "${codigoPostal}" obtenido con GPS`;
+        console.log(orange(`[CAT] Código postal obtenido desde GPS para "${record.nombre}": ${codigoPostal}`));
+        return { latitud: coordenadas.latitud, longitud: coordenadas.longitud, codigoPostal, provincia, reparacion };
+    }
+
+    return { motivoRechazo: ultimaIncoherencia ?? 'No se pudieron obtener coordenadas válidas' };
 };
 
 interface ResultadoGuardadoCat {
@@ -393,73 +518,44 @@ export const extractCAT = async (): Promise<ResumenImportacionCat> => {
     const recordsConAmbito = await clasificarRegistros(records, summary);
     console.log('[CAT] Clasificación terminada. Geocodificando e importando entidades...');
 
+    // Claves de las entidades ya insertadas en esta ejecución.
+    const clavesInsertadas = new Set<string>();
+
     for (const [index, record] of recordsConAmbito.entries()) {
         try {
+            if (record.clavesDuplicado.some((clave) => clavesInsertadas.has(clave))) {
+                summary.duplicados.push({ registro: record.nombre, motivo: 'Registro duplicado dentro del fichero' });
+                console.warn(red(`[CAT] Duplicado - ${record.nombre}: Registro duplicado dentro del fichero`));
+                continue;
+            }
+
             console.log(`[CAT] Consultando ubicación ${index + 1}/${recordsConAmbito.length}: ${record.nombre}`);
 
-            // Fase 5: buscar las coordenadas de la dirección.
-            const coordenadas = await obtenerCoordenadas(record);
-            if (!coordenadas) {
-                summary.rechazados.push({ registro: record.nombre, motivo: 'No se pudieron obtener coordenadas válidas' });
-                console.warn(red(
-                    `[CAT] Rechazado - ${record.nombre}: No se pudieron obtener coordenadas válidas`
-                ));
+            // Fase 5: buscar las coordenadas y comprobar que caen en el municipio del registro.
+            const ubicacion = await geolocalizarRegistro(record);
+            if ('motivoRechazo' in ubicacion) {
+                summary.rechazados.push({ registro: record.nombre, motivo: ubicacion.motivoRechazo });
+                console.warn(red(`[CAT] Rechazado - ${record.nombre}: ${ubicacion.motivoRechazo}`));
                 continue;
             }
-
-            const codigoPostalGPS = coordenadas.codigoPostal;
-            if (!codigoPostalGPS) {
-                const motivo = 'El GPS no devolvió un código postal válido';
-                summary.rechazados.push({ registro: record.nombre, motivo });
-                console.warn(red(`[CAT] Rechazado - ${record.nombre}: ${motivo}`));
-                continue;
-            }
-
-            let codigoPostal = record.codigoPostal;
-            const provinciaCPGPS = PROVINCIA_POR_PREFIJO_POSTAL[codigoPostalGPS.slice(0, 2)];
-            if (!provinciaCPGPS) {
-                const motivo = `El CP devuelto por GPS ("${codigoPostalGPS}") no tiene un prefijo reconocido en el diccionario`;
-                summary.rechazados.push({ registro: record.nombre, motivo });
-                console.warn(red(`[CAT] Rechazado - ${record.nombre}: ${motivo}`));
-                continue;
-            }
-
-            const provinciaCPRegistro = codigoPostal
-                ? PROVINCIA_POR_PREFIJO_POSTAL[codigoPostal.slice(0, 2)]
-                : undefined;
-            if (!provinciaCPRegistro) {
-                if (record.codigoPostalOriginal) {
-                    console.warn(red(
-                        `[CAT] El código postal "${record.codigoPostalOriginal}" obtenido de la fuente de datos no coincide con el municipio "${record.municipio}" o no es válido; se usará el CP "${codigoPostalGPS}" obtenido con las coordenadas GPS.`
-                    ));
-                }
-                const codigoPostalAnterior = codigoPostal;
-                codigoPostal = codigoPostalGPS;
-                summary.modificaciones.push({
-                    registro: record.nombre,
-                    motivo: codigoPostalAnterior
-                        ? `Código postal modificado de "${codigoPostalAnterior}" a "${codigoPostal}" porque no coincidía con la provincia`
-                        : `Código postal obtenido desde GPS: ${codigoPostal}`
-                });
-                console.log(orange(
-                    codigoPostalAnterior
-                        ? `[CAT] Código postal modificado para "${record.nombre}": ${codigoPostalAnterior} -> ${codigoPostal}`
-                        : `[CAT] Código postal obtenido desde GPS para "${record.nombre}": ${codigoPostal}`
-                ));
-            }
-            const provincia = PROVINCIA_POR_PREFIJO_POSTAL[codigoPostal.slice(0, 2)];
-            if (!provincia) {
-                summary.rechazados.push({ registro: record.nombre, motivo: `Código postal sin provincia reconocida: ${codigoPostal}` });
-                console.warn(red(`[CAT] Rechazado - ${record.nombre}: Código postal sin provincia reconocida: ${codigoPostal}`));
-                continue;
-            }
+            const { codigoPostal, provincia, reparacion } = ubicacion;
 
             // Fase 6: crear relaciones e insertar la entidad en MongoDB.
-            const resultadoGuardado = await guardarEntidadCat({ ...record, codigoPostal, provincia }, coordenadas);
+            const resultadoGuardado = await guardarEntidadCat(
+                { ...record, codigoPostal, provincia },
+                { latitud: ubicacion.latitud, longitud: ubicacion.longitud }
+            );
             if (resultadoGuardado.provinciaNueva) summary.provinciasInsertadas += 1;
             if (resultadoGuardado.localidadNueva) summary.localidadesInsertadas += 1;
             summary.entidadesInsertadas += 1;
+            record.clavesDuplicado.forEach((clave) => clavesInsertadas.add(clave));
             console.log(green(`[CAT] Entidad insertada: "${record.nombre}"`));
+
+            // Una sola entrada por registro reparado, para que el recuento cuadre con el volcado.
+            const reparaciones = reparacion ? [...record.reparaciones, reparacion] : record.reparaciones;
+            if (reparaciones.length) {
+                summary.modificaciones.push({ registro: record.nombre, motivo: reparaciones.join('; ') });
+            }
         } catch (error: unknown) {
             const message = error instanceof Error ? error.message : String(error);
             summary.rechazados.push({ registro: record.nombre, motivo: `Error al guardar: ${message}` });

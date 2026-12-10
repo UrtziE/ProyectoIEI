@@ -6,6 +6,8 @@ interface InfoGeocodificada {
   codigoPostal: string;
   latitud: string;
   longitud: string;
+  /** Dirección que ha encontrado la web (p. ej. "Carrer ..., 47, 08226 Terrassa, Barcelona, España"). */
+  direccionEncontrada: string;
 }
 const buscarCoordenadasGPS = async function buscarCoordenadasGPS(direccion: string) {
      let driver: WebDriver | null = null;
@@ -14,7 +16,8 @@ const buscarCoordenadasGPS = async function buscarCoordenadasGPS(direccion: stri
   let InfoGeocodificada: InfoGeocodificada = {
         codigoPostal: '',
         latitud: '',
-        longitud: ''
+        longitud: '',
+        direccionEncontrada: ''
     };
 
 chromeOptions.addArguments(
@@ -67,6 +70,7 @@ chromeOptions.setChromeLogFile('NUL');
         InfoGeocodificada.codigoPostal = codigoPostal;
         InfoGeocodificada.latitud = latitud;
         InfoGeocodificada.longitud = longitud;
+        InfoGeocodificada.direccionEncontrada = lineaDireccion.replace(/\s+/g, ' ').trim();
         console.log(`[GPS] CP=${codigoPostal || 'N/D'} | lat=${latitud || 'N/D'} | lon=${longitud || 'N/D'}`);
  } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -76,8 +80,8 @@ chromeOptions.setChromeLogFile('NUL');
    return { 
     latitud: InfoGeocodificada.latitud,
     longitud: InfoGeocodificada.longitud,
-    codigo_postal: InfoGeocodificada.codigoPostal
-
+    codigo_postal: InfoGeocodificada.codigoPostal,
+    direccion_encontrada: InfoGeocodificada.direccionEncontrada
     };
 
     }
@@ -88,7 +92,8 @@ export const conseguirCoordenadasGPS = async (direccion: string) => {
     let resultado = {
         latitud: '',
         longitud: '',
-        codigo_postal: ''
+        codigo_postal: '',
+        direccion_encontrada: ''
     };
     let resultadoConCoordenadas = resultado;
 
