@@ -25,4 +25,4 @@ app.use('/', indexRouter);
 
 
 
-module.exports = app;
+export default app;
