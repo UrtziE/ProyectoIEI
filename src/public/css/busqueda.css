@@ -1,0 +1,209 @@
+:root {
+    --texto: #1f2933;
+    --texto-suave: #52606d;
+    --fondo: #f4f5f7;
+    --tarjeta: #ffffff;
+    --borde: #cbd2d9;
+    --acento: #2f6f62;
+    --acento-oscuro: #245a50;
+    --error: #b42318;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    color: var(--texto);
+    background: var(--fondo);
+    line-height: 1.45;
+}
+
+.buscador {
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 24px 16px 48px;
+}
+
+h1 {
+    font-size: 1.75rem;
+    font-weight: 600;
+    margin: 0 0 24px;
+}
+
+h2 {
+    font-size: 1.05rem;
+    font-weight: 600;
+    margin: 0 0 8px;
+}
+
+/* Formulario a la izquierda, mapa a la derecha */
+.panel {
+    display: grid;
+    grid-template-columns: minmax(260px, 340px) 1fr;
+    gap: 32px;
+    align-items: start;
+}
+
+.formulario {
+    display: grid;
+    gap: 14px;
+}
+
+.campo {
+    display: grid;
+    gap: 4px;
+}
+
+.campo label {
+    font-size: 0.9rem;
+    font-weight: 500;
+}
+
+input,
+select {
+    width: 100%;
+    padding: 9px 10px;
+    font: inherit;
+    color: inherit;
+    background: var(--tarjeta);
+    border: 1px solid var(--borde);
+    border-radius: 6px;
+}
+
+input:focus-visible,
+select:focus-visible,
+.boton:focus-visible {
+    outline: 3px solid color-mix(in srgb, var(--acento) 45%, transparent);
+    outline-offset: 1px;
+}
+
+.acciones {
+    display: flex;
+    gap: 10px;
+    margin-top: 4px;
+}
+
+.boton {
+    padding: 9px 18px;
+    font: inherit;
+    font-weight: 500;
+    border-radius: 6px;
+    border: 1px solid var(--acento);
+    cursor: pointer;
+}
+
+.boton-primario {
+    color: #fff;
+    background: var(--acento);
+}
+
+.boton-primario:hover {
+    background: var(--acento-oscuro);
+}
+
+.boton-secundario {
+    color: var(--acento);
+    background: var(--tarjeta);
+}
+
+.boton-secundario:hover {
+    background: #eaf3f1;
+}
+
+/* Mapa */
+#mapa {
+    height: 440px;
+    background: #e4e7eb;
+    border: 1px solid var(--borde);
+    border-radius: 8px;
+}
+
+.estado {
+    margin: 8px 0 0;
+    font-size: 0.9rem;
+    color: var(--texto-suave);
+}
+
+.estado-error {
+    color: var(--error);
+}
+
+/* Cada entidad se dibuja como un punto */
+.punto {
+    width: 12px;
+    height: 12px;
+    background: var(--acento);
+    border: 2px solid #fff;
+    border-radius: 50%;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+    cursor: pointer;
+}
+
+.info-mapa {
+    display: grid;
+    gap: 3px;
+    max-width: 260px;
+    font-size: 0.9rem;
+    color: #1f2933;
+}
+
+.info-tipo {
+    color: #52606d;
+}
+
+/* Resultados */
+.resultados {
+    margin-top: 32px;
+}
+
+.tabla-wrap {
+    max-height: 420px;
+    overflow: auto;
+    background: var(--tarjeta);
+    border: 1px solid var(--borde);
+    border-radius: 8px;
+}
+
+table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.9rem;
+}
+
+th,
+td {
+    padding: 8px 12px;
+    text-align: left;
+    vertical-align: top;
+    border-bottom: 1px solid #e4e7eb;
+}
+
+th {
+    position: sticky;
+    top: 0;
+    background: #eef1f4;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+tbody tr:hover {
+    background: #f7f9fa;
+}
+
+a {
+    color: var(--acento);
+}
+
+@media (max-width: 760px) {
+    .panel {
+        grid-template-columns: 1fr;
+        gap: 24px;
+    }
+
+    #mapa {
+        height: 320px;
+    }
+}
