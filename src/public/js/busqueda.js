@@ -1,7 +1,8 @@
 (() => {
     'use strict';
 
-    const API_URL = '/api/busqueda/entidades';
+    const API_BUSQUEDA = '/api/busqueda/entidades';
+    const API_MAPA = '/api/busqueda/mapa';
 
     const form = document.getElementById('form-busqueda');
     const resultsStatus = document.getElementById('estado-resultados');
@@ -49,8 +50,8 @@
         node.classList.toggle('estado-error', isError);
     };
 
-    const fetchEntidades = async (query = '') => {
-        const response = await fetch(query ? `${API_URL}?${query}` : API_URL);
+    const fetchEntidades = async (url) => {
+        const response = await fetch(url);
         if (!response.ok) {
             const body = await response.json().catch(() => ({}));
             const details = Array.isArray(body.detalles) && body.detalles.length > 0 ? ` ${body.detalles.join(' ')}` : '';
@@ -101,7 +102,7 @@
 
         setStatus(resultsStatus, 'Buscando…');
         try {
-            const { total, resultados } = await fetchEntidades(params.toString());
+            const { total, resultados } = await fetchEntidades(`${API_BUSQUEDA}?${params}`);
             renderResults(resultados);
             setStatus(
                 resultsStatus,
@@ -162,7 +163,7 @@
             const infoWindow = new InfoWindow();
 
             // El mapa no depende del formulario: carga una vez todo el almacén de datos.
-            const { resultados } = await fetchEntidades();
+            const { resultados } = await fetchEntidades(API_MAPA);
             const bounds = new LatLngBounds();
             let points = 0;
 

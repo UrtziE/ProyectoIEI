@@ -9,7 +9,7 @@ const letrasConTilde: Record<string, string> = {
     a: '[aáàäâ]', e: '[eéèëê]', i: '[iíìïî]', o: '[oóòöô]', u: '[uúùüû]', n: '[nñ]', c: '[cç]'
 };
 
-/** Regex que ignora mayúsculas y tildes: "alacant" encuentra "Alacànt". */
+// Regex que ignora mayúsculas y tildes: "alacant" encuentra "Alacànt". 
 const regexFlexible = (texto: string): RegExp => {
     const sinTildes = texto.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
     const patron = [...sinTildes].map((c) => letrasConTilde[c] ?? escaparRegex(c)).join('');
@@ -22,10 +22,44 @@ const leerParametro = (valor: unknown): string | undefined => {
     return limpio.length > 0 ? limpio : undefined;
 };
 
-export const getTipos: RequestHandler = (_req, res) => {
-    res.json({ tipos: ambitos });
+// Consulta las entidades y les da el formato de respuesta común a la búsqueda y al mapa. 
+const consultarEntidades = async (filtro: Record<string, unknown> = {}) => {
+    const entidades = await Entidad.find(filtro)
+        .populate({ path: 'localidad', select: 'nombre provincia', populate: { path: 'provincia', select: 'nombre' } })
+        .sort({ nombre: 1 })
+        .lean()
+        .exec();
+
+    return entidades.map((e) => {
+        const loc = e.localidad as unknown as { nombre: string; provincia?: { nombre: string } } | null;
+        return {
+            id: String(e._id),
+            nombre: e.nombre,
+            tipo: e.ambito,
+            direccion: e.direccion,
+            codigo_postal: e.codigo_postal,
+            localidad: loc?.nombre ?? null,
+            provincia: loc?.provincia?.nombre ?? null,
+            latitud: e.latitud,
+            longitud: e.longitud,
+            descripcion: e.descripcion ?? null,
+            contacto: e.contacto ?? null,
+            url: e.URL ?? null
+        };
+    });
 };
 
+// GET /api/busqueda/mapa: todas las entidades, sin filtros, para los marcadores del mapa. 
+export const getEntidadesMapa: RequestHandler = async (_req, res, next) => {
+    try {
+        const resultados = await consultarEntidades();
+        res.json({ total: resultados.length, resultados });
+    } catch (error) {
+        next(error);
+    }
+};
+
+// GET /api/busqueda/entidades: entidades que cumplen los filtros del formulario. 
 export const buscarEntidades: RequestHandler = async (req, res, next) => {
     try {
         const localidad = leerParametro(req.query.localidad);
@@ -49,8 +83,7 @@ export const buscarEntidades: RequestHandler = async (req, res, next) => {
         if (codigoPostal) filtro.codigo_postal = { $regex: `^${codigoPostal}` };
         if (tipo) filtro.ambito = tipo;
 
-        // Localidad y provincia no están en Entidad (solo su referencia),
-        // así que primero buscamos sus ids y luego filtramos por ellos.
+      
         if (localidad || provincia) {
             const filtroLocalidad: Record<string, unknown> = {};
             if (localidad) filtroLocalidad.nombre = regexFlexible(localidad);
@@ -62,29 +95,7 @@ export const buscarEntidades: RequestHandler = async (req, res, next) => {
             filtro.localidad = { $in: idsLocalidad };
         }
 
-        const entidades = await Entidad.find(filtro)
-            .populate({ path: 'localidad', select: 'nombre provincia', populate: { path: 'provincia', select: 'nombre' } })
-            .sort({ nombre: 1 })
-            .lean()
-            .exec();
-
-        const resultados = entidades.map((e) => {
-            const loc = e.localidad as unknown as { nombre: string; provincia?: { nombre: string } } | null;
-            return {
-                id: String(e._id),
-                nombre: e.nombre,
-                tipo: e.ambito,
-                direccion: e.direccion,
-                codigo_postal: e.codigo_postal,
-                localidad: loc?.nombre ?? null,
-                provincia: loc?.provincia?.nombre ?? null,
-                latitud: e.latitud,
-                longitud: e.longitud,
-                descripcion: e.descripcion ?? null,
-                contacto: e.contacto ?? null,
-                url: e.URL ?? null
-            };
-        });
+        const resultados = await consultarEntidades(filtro);
 
         res.json({
             filtros: {
