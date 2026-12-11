@@ -212,6 +212,7 @@ const construirTextoCompuesto = (
 
 
 interface DatosCanPreparados {
+    idOrigen?: string;
     nombre: string;
     ambito: Ambito;
     direccion: string;
@@ -325,6 +326,7 @@ const prepararRegistroCan = async (
 
     const direccion = construirDireccion(registro, provincia, municipio);
     return {
+        idOrigen: copiarTextoOpcional(registro.numero_registro),
         nombre,
         ambito,
         direccion,
@@ -368,6 +370,8 @@ const guardarRegistroCan = async (
 
         await Entidad.create({
             nombre: datos.nombre,
+            fuente: 'CAN',
+            id_origen: datos.idOrigen,
             ambito: datos.ambito,
             direccion: datos.direccion,
             codigo_postal: datos.codigoPostal,

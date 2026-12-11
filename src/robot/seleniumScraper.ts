@@ -11,7 +11,7 @@ interface InfoGeocodificada {
 }
 
 const cargarMapa = async (driver: WebDriver): Promise<void> => {
-    const mapa = await driver.findElement(By.id('map_canvas'));
+    const mapa = await driver.wait(until.elementLocated(By.id('map_canvas')), 15000);
     await driver.executeScript("arguments[0].scrollIntoView({ block: 'center' });", mapa);
     await driver.wait(until.elementLocated(By.css('#map_canvas .mapboxgl-canvas')), 15000);
 };

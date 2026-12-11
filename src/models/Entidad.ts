@@ -27,6 +27,8 @@ export type Ambito = typeof ambitos[number];
 
 export interface EntidadDocument extends Document {
     cod_entidad: mongoose.Types.ObjectId;
+    fuente: 'CV' | 'CAN' | 'CAT';
+    id_origen?: string;
     nombre: string;
     ambito: Ambito;
     direccion: string;
@@ -46,6 +48,12 @@ const EntidadSchema = new mongoose.Schema<EntidadDocument>({
         unique: true,
         default: () => new mongoose.Types.ObjectId()
     },
+    fuente: {
+        type: String,
+        required: true,
+        enum: ['CV', 'CAN', 'CAT']
+    },
+    id_origen: { type: String, trim: true },
     nombre: {
         type: String,
         required: [true, 'El nombre es necesario.'],

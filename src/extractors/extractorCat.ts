@@ -50,6 +50,7 @@ interface RegistroCat {
 }
 
 interface RegistroCatPreparado {
+    idOrigen?: string;
     nombre: string;
     provincia: string;
     municipio: string;
@@ -256,6 +257,7 @@ const prepararRegistros = (records: RegistroCat[], summary: ResumenImportacionCa
         if (registration) clavesDuplicado.push(`registro:${normalizarClave(registration)}`);
 
         prepared.push({
+            idOrigen: obtenerValorOpcional(record.numeroRegistro),
             clavesDuplicado,
             nombre,
             municipio,
@@ -313,19 +315,23 @@ const obtenerCoordenadas = async (
  * provincia, de esa capital. No se mira la dirección que devuelve la web.
  * Devuelve el motivo de la incoherencia, o undefined si el CP es válido.
  */
-const comprobarCodigoPostalGPS = (cp: string | undefined, record: RegistroCatPreparado): string | undefined => {
+export const comprobarCodigoPostalGPS = (
+    cp: string | undefined,
+    municipio: string,
+    provinciaMunicipio?: string
+): string | undefined => {
     if (!cp) return 'El GPS no devolvió un código postal válido';
 
     const provinciaGPS = PROVINCIA_POR_PREFIJO_POSTAL[cp.slice(0, 2)];
     if (!provinciaGPS) return `El CP devuelto por GPS ("${cp}") no es de una provincia catalana`;
 
-    if (record.provinciaMunicipio) {
-        if (provinciaGPS !== record.provinciaMunicipio) {
-            return `El CP devuelto por GPS ("${cp}") es de ${provinciaGPS}, pero ${record.municipio} es de ${record.provinciaMunicipio}`;
+    if (provinciaMunicipio) {
+        if (provinciaGPS !== provinciaMunicipio) {
+            return `El CP devuelto por GPS ("${cp}") es de ${provinciaGPS}, pero ${municipio} es de ${provinciaMunicipio}`;
         }
         // En España, los CP de la capital de provincia tienen un 0 como tercera cifra
         // (08001-08042 Barcelona); el resto de municipios, no (08226 Terrassa).
-        if (cp[2] !== '0') return `El CP devuelto por GPS (${cp}) no es de la ciudad de ${record.municipio}`;
+        if (cp[2] !== '0') return `El CP devuelto por GPS (${cp}) no es de la ciudad de ${municipio}`;
     }
     return undefined;
 };
@@ -407,7 +413,11 @@ const geolocalizarRegistro = async (
         }
 
         const codigoPostal = coordenadas.codigoPostal ?? await completarCodigoPostal(coordenadas, record);
-        const incoherencia = comprobarCodigoPostalGPS(codigoPostal, record);
+        const incoherencia = comprobarCodigoPostalGPS(
+            codigoPostal,
+            record.municipio,
+            record.provinciaMunicipio
+        );
         if (incoherencia || !codigoPostal) {
             ultimaIncoherencia = incoherencia;
             console.warn(orange(`[CAT] Resultado GPS descartado para "${record.nombre}": ${incoherencia}`));
@@ -460,6 +470,8 @@ const guardarEntidadCat = async (
 
         await Entidad.create({
             nombre: record.nombre,
+            fuente: 'CAT',
+            id_origen: record.idOrigen,
             ambito: record.ambito,
             direccion: record.direccion,
             codigo_postal: record.codigoPostal,

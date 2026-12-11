@@ -85,6 +85,15 @@ const imprimirRechazos = (rechazados: IncidenciaExtractor[]): void => {
     }
 };
 
+const imprimirDuplicados = (duplicados: IncidenciaExtractor[]): void => {
+    duplicados.slice(0, 20).forEach(({ registro, motivo }) => {
+        console.log(red(`[extractorCV] Duplicado - ${registro}: ${motivo}`));
+    });
+    if (duplicados.length > 20) {
+        console.log(`[extractorCV] Duplicado: ... y ${duplicados.length - 20} más`);
+    }
+};
+
 // Apartado de reparados del informe: usamos modificaciones (mismo contrato que CAT).
 const imprimirReparados = (reparados: IncidenciaExtractor[]): void => {
     reparados.slice(0, 20).forEach(({ registro, motivo }) => {
@@ -96,7 +105,7 @@ const imprimirReparados = (reparados: IncidenciaExtractor[]): void => {
 };
 
 
-function convertirCoordenadasCSV(registro: Record<string, string>): Coordenadas | null {
+export function convertirCoordenadasCSV(registro: Record<string, string>): Coordenadas | null {
     const reparaciones: string[] = [];
     const parsear = (valor: string | undefined, campo: string): number => {
         if (!valor?.trim()) return NaN;
@@ -108,8 +117,23 @@ function convertirCoordenadasCSV(registro: Record<string, string>): Coordenadas 
         }
         return /^[-+]?\d+(\.\d+)?$/.test(normalizado) ? Number(normalizado) : NaN;
     };
-    const x = parsear(registro.x_25830, 'x_25830');
-    const y = parsear(registro.y_25830, 'y_25830');
+    let x = parsear(registro.x_25830, 'x_25830');
+    let y = parsear(registro.y_25830, 'y_25830');
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+        const puntoWkt = registro.WKT?.match(
+            /^\s*POINT\s*\(\s*([-+]?\d+(?:\.\d+)?)\s+([-+]?\d+(?:\.\d+)?)\s*\)\s*$/i
+        );
+        if (puntoWkt) {
+            if (!Number.isFinite(x)) {
+                x = Number(puntoWkt[1]);
+                reparaciones.push(`Coordenada UTM x_25830 ausente o inválida; tomada del WKT (${puntoWkt[1]})`);
+            }
+            if (!Number.isFinite(y)) {
+                y = Number(puntoWkt[2]);
+                reparaciones.push(`Coordenada UTM y_25830 ausente o inválida; tomada del WKT (${puntoWkt[2]})`);
+            }
+        }
+    }
     if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
 
     const [longitud, latitud] = proj4(UTM_CV, WGS84, [x, y]);
@@ -118,7 +142,10 @@ function convertirCoordenadasCSV(registro: Record<string, string>): Coordenadas 
     return { latitud, longitud, reparaciones };
 }
 
-export async function extraer(fuente: Record<string, string>[]): Promise<ResultadoExtractor> {
+export async function extraer(
+    fuente: Record<string, string>[],
+    obtenerCodigoPostal = conseguirCodigoPostalPorCoordenadas
+): Promise<ResultadoExtractor> {
     const resumen: ResultadoExtractor = {
         extractor: 'CV',
         entidadesInsertadas: 0,
@@ -130,7 +157,6 @@ export async function extraer(fuente: Record<string, string>[]): Promise<Resulta
     };
     const registrarRechazo = (registro: string, motivo: string): void => {
         resumen.rechazados.push({ registro, motivo });
-        console.warn(red(`[extractorCV] Rechazado - ${registro}: ${motivo}`));
     };
 
     for (const registro of fuente) {
@@ -154,7 +180,10 @@ export async function extraer(fuente: Record<string, string>[]): Promise<Resulta
             );
             continue;
         }
-        const codigoPostalRegistro = await conseguirCodigoPostalPorCoordenadas(
+        for (const motivo of coordenadas.reparaciones) {
+            resumen.modificaciones.push({ registro: registro.nombre || 'sin nombre', motivo });
+        }
+        const codigoPostalRegistro = await obtenerCodigoPostal(
             coordenadas.latitud,
             coordenadas.longitud
         );
@@ -168,7 +197,7 @@ export async function extraer(fuente: Record<string, string>[]): Promise<Resulta
         }
         const provinciaDesdeCP = PROVINCIA_POR_PREFIJO_CP[codigoPostalRegistro.slice(0, 2)];
         const provinciaFuente = registro.provincia?.trim() || 'sin provincia';
-        const reparaciones = [...coordenadas.reparaciones];
+        const reparaciones: string[] = [];
         const corregirProvincia = provinciaDesdeCP !== undefined && !provinciaCoincide(provinciaFuente, provinciaDesdeCP);
         if (corregirProvincia) {
             reparaciones.push(
@@ -194,10 +223,19 @@ export async function extraer(fuente: Record<string, string>[]): Promise<Resulta
         if (!localidadExistente) localidadNueva = localidad._id;
 
         if (await Entidad.exists({ nombre: registro.nombre, localidad: localidad!._id })) {
-            throw new Error('Entidad duplicada: ya existe en la base de datos.');
+            resumen.duplicados.push({
+                registro: registro.nombre || 'sin nombre',
+                motivo: 'Entidad duplicada: ya existe en la base de datos.'
+            });
+            console.warn(red(
+                `[extractorCV] Duplicado - ${registro.nombre || 'sin nombre'}: ya existe en la base de datos.`
+            ));
+            continue;
         }
         await Entidad.create({
             nombre: registro.nombre,
+            fuente: 'CV',
+            id_origen: registro.id,
             ambito,
             direccion: registro.domici,
             codigo_postal: codigoPostalRegistro,
@@ -208,7 +246,6 @@ export async function extraer(fuente: Record<string, string>[]): Promise<Resulta
             ...(url ? { URL: url } : {}),
             localidad: localidad!._id
         });
-        // Solo se anota la reparación si el registro llega a guardarse (misma regla que CAT).
         for (const motivo of reparaciones) {
             resumen.modificaciones.push({ registro: registro.nombre || 'sin nombre', motivo });
         }
@@ -227,10 +264,12 @@ export async function extraer(fuente: Record<string, string>[]): Promise<Resulta
     console.log(
         `[extractorCV] Resumen: ${resumen.entidadesInsertadas} entidades, ` +
         `${resumen.localidadesInsertadas} localidades y ${resumen.provinciasInsertadas} provincias insertadas; ` +
-        `${resumen.modificaciones.length} reparados y ${resumen.rechazados.length} rechazados.`
+        `${resumen.modificaciones.length} reparados, ${resumen.rechazados.length} rechazados y ` +
+        `${resumen.duplicados.length} duplicados.`
     );
     imprimirReparados(resumen.modificaciones);
     imprimirRechazos(resumen.rechazados);
+    imprimirDuplicados(resumen.duplicados);
     return resumen;
 }
 
@@ -258,7 +297,7 @@ if(require.main === module){
             console.log(`[extractorCV] ${entidades.entidadesInsertadas} entidades insertadas`);
             console.log(
                 `[extractorCV] Reparados: ${entidades.modificaciones.length}, ` +
-                `rechazados: ${entidades.rechazados.length}`
+                `rechazados: ${entidades.rechazados.length}, duplicados: ${entidades.duplicados.length}`
             );
         } catch(error) {
             console.error('[extractorCV] Error:', error);
