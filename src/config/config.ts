@@ -8,6 +8,7 @@ interface Config {
     api: {
         baseUrl: string;
     };
+    googleMapsApiKey: string;
 }
 
 const port = Number(process.env.PORT) || 3000;
@@ -19,7 +20,8 @@ const config: Config = {
     },
     api: {
         baseUrl: process.env.API_BASE_URL || `http://localhost:${port}`
-    }
+    },
+    googleMapsApiKey: process.env.GOOGLE_MAPS_API_KEY || ''
 };
 
 export default config;

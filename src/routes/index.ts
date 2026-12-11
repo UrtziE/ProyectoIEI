@@ -1,9 +1,10 @@
 import express from 'express';
-import { getHomePage, getCargaPage } from '../controllers/home/homeController';
+import { getHomePage, getCargaPage, getBusquedaPage } from '../controllers/home/homeController';
 
 const router = express.Router();
 
 router.get('/vista-carga', getCargaPage);
+router.get('/vista-busqueda', getBusquedaPage);
 
 router.get('/', getHomePage);
 

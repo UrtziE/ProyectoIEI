@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Buscador de ONGD</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="/css/busqueda.css">
+</head>
+
+<body>
+    <main class="buscador">
+        <h1>Buscador de ONGD</h1>
+
+        <section class="panel">
+            <!-- Formulario: solo filtra la tabla de resultados. El mapa es independiente y siempre muestra todo el almacén de datos. -->
+            <form id="form-busqueda" class="formulario">
+                <div class="campo">
+                    <label for="localidad">Localidad</label>
+                    <input id="localidad" name="localidad" type="text" maxlength="100" autocomplete="off">
+                </div>
+                <div class="campo">
+                    <label for="codigo_postal">Cód. Postal</label>
+                    <input id="codigo_postal" name="codigo_postal" type="text" inputmode="numeric" pattern="[0-9]{1,5}"
+                        maxlength="5" autocomplete="off" title="Entre 1 y 5 dígitos">
+                </div>
+                <div class="campo">
+                    <label for="provincia">Provincia</label>
+                    <input id="provincia" name="provincia" type="text" maxlength="100" autocomplete="off">
+                </div>
+                <div class="campo">
+                    <label for="tipo">Tipo</label>
+                    <select id="tipo" name="tipo">
+                        <option value="">Todos</option>
+                        <% tipos.forEach(function (tipo) { %>
+                            <option value="<%= tipo.value %>">
+                                <%= tipo.label %>
+                            </option>
+                            <% }); %>
+                    </select>
+                </div>
+                <div class="acciones">
+                    <button type="reset" class="boton boton-secundario">Cancelar</button>
+                    <button type="submit" class="boton boton-primario">Buscar</button>
+                </div>
+            </form>
+
+            <div class="mapa-wrap">
+                <div id="mapa" role="region" aria-label="Mapa con todas las entidades"></div>
+                <p id="estado-mapa" class="estado" aria-live="polite">
+                    <% if (mapsApiKey) { %>Cargando mapa…<% } else { %>Falta la clave de Google Maps (variable
+                            GOOGLE_MAPS_API_KEY).<% } %>
+                </p>
+            </div>
+        </section>
+
+        <section class="resultados">
+            <h2>Resultados de la búsqueda:</h2>
+            <p id="estado-resultados" class="estado" aria-live="polite">Rellena algún campo y pulsa Buscar. Sin filtros
+                se muestran todas las entidades.</p>
+            <div id="tabla-wrap" class="tabla-wrap" hidden>
+                <table>
+                    <thead>
+                        <tr>
+                            <th scope="col">Nombre</th>
+                            <th scope="col">Tipo</th>
+                            <th scope="col">Localidad</th>
+                            <th scope="col">Provincia</th>
+                            <th scope="col">C.P.</th>
+                            <th scope="col">Dirección</th>
+                            <th scope="col">Contacto</th>
+                            <th scope="col">Web</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tabla-resultados"></tbody>
+                </table>
+            </div>
+        </section>
+    </main>
+
+    <!-- Primero nuestro script (define initMap) y después Google Maps, que llama a initMap al terminar de cargar -->
+    <script src="/js/busqueda.js"></script>
+    <% if (mapsApiKey) { %>
+        <script async
+            src="https://maps.googleapis.com/maps/api/js?key=<%= mapsApiKey %>&loading=async&callback=initMap&v=weekly"></script>
+        <% } %>
+</body>
+
+</html>
