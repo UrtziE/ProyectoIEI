@@ -40,12 +40,16 @@ export const normalizarDireccion = (direccion: string): string => {
     let resultado = direccion.replace(/\s+/g, ' ').trim();
 
     resultado = resultado
-        .replace(/\b(Plaça|Carrer|Avinguda|Avenida|Calle|Carretera|Travessera|Passeig|Ronda)(?=[A-Za-zÀ-ÿ])/gi, '$1 ')
+        .replace(/\b(Plaça|Carrer|Avinguda|Avenida|Calle|Carretera|Travessera|Passeig|Ronda|Urbanización|Urbanizacion)(?=[A-Za-zÀ-ÿ])/gi, '$1 ')
+        .replace(/\bAvda?\.?\s*/gi, 'Avenida ')
+        .replace(/\bCtra?\.?\s*/gi, 'Carretera ')
+        .replace(/\bUrb\.?\s*/gi, 'Urbanización ')
+        .replace(/\bPza\.?\s*/gi, 'Plaza ')
+        .replace(/\bP(?:º|\.)\s*/gi, 'Paseo ')
+        .replace(/\bP\s+(?=[A-ZÀ-Ý])/gi, 'Paseo ')
         .replace(/([A-Za-zÀ-ÿ])(\d)/g, '$1 $2')
         .replace(/(\d)([A-Za-zÀ-ÿ])/g, '$1 $2')
         .replace(/\bC\s*\/\s*/gi, 'Calle ')
-        .replace(/\bAvda?\.?\s+/gi, 'Avenida ')
-        .replace(/\bCtra?\.?\s+/gi, 'Carretera ')
         .replace(/\b(calle|avenida|carretera)\s+\1\b/gi, '$1')
         .replace(/\bN[º°o]\.?\s*/gi, '')
         .replace(/\b(?:número|num\.?)\s*/gi, '')
@@ -54,8 +58,10 @@ export const normalizarDireccion = (direccion: string): string => {
         .replace(/(\d+)\s+(?:local|àtic|atic|baixos?|bajo|entresuelo|entresol|principal)\b[\wºª\s]*/gi, '$1')
         .replace(/,\s*(?:local|àtic|atic|baixos?|bajo|entresuelo|entresol|principal)\b[\wºª]*/gi, '')
         .replace(/\s*,\s*(\d+)/g, ' $1')
+        .replace(/\s*[,]\s*/g, ', ')
         .replace(/\s+/g, ' ')
         .trim();
 
-    return capitalizarDireccion(quitarAcentos(resultado));
+    return capitalizarDireccion(quitarAcentos(resultado))
+        .replace(/\bMejico\b/gi, 'Mexico');
 };

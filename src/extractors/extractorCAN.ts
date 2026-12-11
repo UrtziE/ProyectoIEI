@@ -11,20 +11,20 @@ import type { IncidenciaExtractor, ResultadoExtractor } from './resultadoExtract
 import config from '../config/config';
 import {conseguirCoordenadasGPS} from '../robot/seleniumScraper'
 const VALOR_DESCONOCIDO = '_U';
-const PROVINCIAS_CANARIAS: Record<string, string> = {
+const PROVINCIA_POR_CODIGO_FUENTE: Record<string, string> = {
     '35': 'Las Palmas',
     '38': 'Santa Cruz de Tenerife'
 };
-const PROVINCIA_POR_ISLA: Record<string, string> = {
-    TF: '38',
-    LP: '38',
-    LG: '38',
-    EH: '38',
-    GC: '35',
-    LZ: '35',
-    FV: '35'
+const PROVINCIAS_CANARIAS = PROVINCIA_POR_CODIGO_FUENTE;
+const ISLAS_POR_PROVINCIA: Record<string, string[]> = {
+    'Las Palmas': ['Gran Canaria', 'Lanzarote', 'Fuerteventura'],
+    'Santa Cruz de Tenerife': ['Tenerife', 'La Palma', 'La Gomera', 'El Hierro']
 };
-
+const ISLA_POR_CODIGO_FUENTE: Record<string, string> = {
+    TF: 'Tenerife', LP: 'La Palma', LG: 'La Gomera', GO: 'La Gomera',
+    EH: 'El Hierro', GC: 'Gran Canaria', LZ: 'Lanzarote', LA: 'Lanzarote',
+    FV: 'Fuerteventura', FU: 'Fuerteventura'
+};
 interface RegistroCan {
     denominacion?: string;
     numero_registro?: string;
@@ -112,6 +112,83 @@ const normalizarCategoria = (valor: string | undefined): string => (valor ?? '')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
 
+const normalizarNombreMunicipio = (valor: string | undefined): string | undefined => {
+    const texto = valor?.replace(/\s+/g, ' ').trim();
+    if (!texto) return undefined;
+
+    const sinParentesis = texto.replace(/\s*\((las|los|la|el)\)$/i, ' $1').trim();
+    const articuloFinal = sinParentesis.match(/^(.*?)\s+(las|los|la|el)$/i);
+    if (!articuloFinal) return sinParentesis;
+
+    const articulo = articuloFinal[2].toLocaleLowerCase('es');
+    const articuloCapitalizado = articulo.charAt(0).toLocaleUpperCase('es') + articulo.slice(1);
+    return `${articuloCapitalizado} ${articuloFinal[1]}`;
+};
+
+const ISLA_POR_NOMBRE: Record<string, string> = {
+    tenerife: 'Tenerife', 'la palma': 'La Palma', 'la gomera': 'La Gomera', 'el hierro': 'El Hierro',
+    'gran canaria': 'Gran Canaria', lanzarote: 'Lanzarote', fuerteventura: 'Fuerteventura'
+};
+
+const obtenerIslaDeRegistro = (registro: RegistroCan): string | undefined => {
+    const nombre = ISLA_POR_NOMBRE[normalizarCategoria(registro.direccion_isla_nombre)];
+    if (nombre) return nombre;
+    const codigo = registro.direccion_isla_id?.trim().toLocaleUpperCase('es');
+    return codigo ? ISLA_POR_CODIGO_FUENTE[codigo] : undefined;
+};
+
+const obtenerProvinciaCodigoPorIsla = (isla: string): string | undefined => {
+    const entrada = Object.entries(ISLAS_POR_PROVINCIA).find(([, islas]) =>
+        islas.some((islaPermitida) => normalizarCategoria(islaPermitida) === normalizarCategoria(isla))
+    );
+    if (!entrada) return undefined;
+    return Object.entries(PROVINCIA_POR_CODIGO_FUENTE).find(([, provincia]) =>
+        normalizarCategoria(provincia) === normalizarCategoria(entrada[0])
+    )?.[0];
+};
+
+const obtenerIslaCoherenteConProvincia = (
+    registro: RegistroCan,
+    provinciaCodigo: string | undefined
+): { isla: string | undefined; islaOrigen: string | undefined; reparada: boolean } => {
+    const islaOrigen = obtenerIslaDeRegistro(registro);
+    if (!provinciaCodigo) return { isla: islaOrigen, islaOrigen, reparada: false };
+    if (!islaOrigen) return { isla: undefined, islaOrigen, reparada: false };
+    const provincia = PROVINCIA_POR_CODIGO_FUENTE[provinciaCodigo];
+    const islasPermitidas = provincia ? ISLAS_POR_PROVINCIA[provincia] : undefined;
+    const islaValida = islasPermitidas?.find((isla) =>
+        normalizarCategoria(isla) === normalizarCategoria(islaOrigen)
+    );
+    if (islaValida) {
+        return { isla: islaValida, islaOrigen, reparada: false };
+    }
+    return { isla: undefined, islaOrigen, reparada: true };
+};
+
+const obtenerIslaDeDireccionEncontrada = (
+    direccionEncontrada: string | undefined,
+    provinciaCodigo: string
+): string | undefined => {
+    if (!direccionEncontrada) return undefined;
+    const provincia = PROVINCIA_POR_CODIGO_FUENTE[provinciaCodigo];
+    const provinciaNormalizada = normalizarCategoria(provincia);
+    const partes = direccionEncontrada.split(',').map((parte) => parte.trim());
+    let indiceProvincia = -1;
+    for (let indice = partes.length - 1; indice >= 0; indice -= 1) {
+        if (normalizarCategoria(partes[indice].replace(/^\d{5}\s*/, '')) === provinciaNormalizada) {
+            indiceProvincia = indice;
+            break;
+        }
+    }
+    if (indiceProvincia >= 0) partes.splice(indiceProvincia, 1);
+    const direccionNormalizada = normalizarCategoria(partes.join(' '));
+    const islasProvincia = Object.entries(ISLAS_POR_PROVINCIA)
+        .find(([nombre]) => normalizarCategoria(nombre) === provinciaNormalizada)?.[1] ?? [];
+    return [...islasProvincia]
+        .sort((a, b) => normalizarCategoria(b).length - normalizarCategoria(a).length)
+        .find((isla) => direccionNormalizada.includes(normalizarCategoria(isla)));
+};
+
 interface ReglaAmbito {
     area?: string;
     subarea?: string;
@@ -168,7 +245,8 @@ const obtenerAmbito = (area: string, subarea: string | undefined): Ambito => {
 const construirDireccion = (
     registro: RegistroCan,
     provincia: string | undefined,
-    municipio: string
+    municipio: string | undefined,
+    isla: string | undefined
 ): string => {
     const via = [
         registro.direccion_tipo_via,
@@ -181,15 +259,43 @@ const construirDireccion = (
     if (viaNormalizada !== via) {
         console.log(orange(`[CAN] Dirección adaptada para la búsqueda: "${via}" -> "${viaNormalizada}"`));
     }
-    const ubicacion = [
-        municipio,
-        copiarTextoOpcional(registro.direccion_isla_nombre),
-        ...(provincia && normalizarCategoria(municipio) !== normalizarCategoria(provincia) ? [provincia] : [])
-    ]
+    const ubicacion = (municipio
+        ? [municipio, isla, provincia, 'España']
+        : [isla, provincia, 'España'])
         .filter((value): value is string => value !== undefined)
         .join(', ');
 
     return [viaNormalizada, ubicacion].filter((value) => value !== '').join(', ');
+};
+
+/** Consulta geográfica sin el prefijo del tipo de vía (Calle, Avenida, etc.). */
+const construirDireccionBusqueda = (
+    registro: RegistroCan,
+    provincia: string | undefined,
+    municipio: string | undefined,
+    isla: string | undefined
+): string => {
+    const nombreVia = copiarTextoOpcional(registro.direccion_nombre_via);
+    const numero = copiarTextoOpcional(registro.direccion_numero);
+    const via = [nombreVia, numero].filter((value): value is string => value !== undefined).join(', ');
+    const viaNormalizada = normalizarDireccion(via);
+    if (viaNormalizada !== via) {
+        console.log(orange(`[CAN] Dirección adaptada para la búsqueda: "${via}" -> "${viaNormalizada}"`));
+    }
+    const ubicacion = municipio
+        ? [municipio, 'España']
+        : [isla, provincia, 'España'];
+    return [viaNormalizada, ...ubicacion.filter((value): value is string => Boolean(value))]
+        .filter(Boolean)
+        .join(', ');
+};
+
+/** El geocodificador suele incluir "CP Municipio" en la dirección encontrada. */
+const obtenerMunicipioDeDireccionEncontrada = (direccion: string | undefined): string | undefined => {
+    if (!direccion) return undefined;
+    const coincidencia = direccion.match(/\b\d{5}\s+([^,]+?)(?=,|$)/);
+    const municipio = coincidencia?.[1]?.trim();
+    return municipio && !/^españa$/i.test(municipio) ? municipio : undefined;
 };
 
 const construirTextoCompuesto = (
@@ -227,26 +333,32 @@ interface DatosCanPreparados {
     modificaciones: IncidenciaExtractor[];
 }
 
-const obtenerCodigoProvinciaCanaria = (registro: RegistroCan): string | undefined => {
-    const codigoIsla = registro.direccion_isla_id?.trim().toLocaleUpperCase('es');
-    if (codigoIsla && PROVINCIA_POR_ISLA[codigoIsla]) {
-        return PROVINCIA_POR_ISLA[codigoIsla];
+interface ResolucionProvinciaCan {
+    codigo?: string;
+    origen?: 'nombre' | 'direccion_provincia_id' | 'codigo_municipio' | 'isla';
+}
+
+const resolverProvinciaCanaria = (registro: RegistroCan): ResolucionProvinciaCan => {
+    const nombreFuente = normalizarCategoria(registro.direccion_provincia_nombre);
+    if (nombreFuente === 'las palmas') return { codigo: '35', origen: 'nombre' };
+    if (nombreFuente === 'santa cruz de tenerife') return { codigo: '38', origen: 'nombre' };
+
+    const codigoProvinciaFuente = registro.direccion_provincia_id?.trim();
+    if (codigoProvinciaFuente && PROVINCIA_POR_CODIGO_FUENTE[codigoProvinciaFuente]) {
+        return { codigo: codigoProvinciaFuente, origen: 'direccion_provincia_id' };
     }
 
-    const nombreIsla = normalizarCategoria(registro.direccion_isla_nombre);
-    if (['tenerife', 'la palma', 'la gomera', 'el hierro'].includes(nombreIsla)) return '38';
-    if (['gran canaria', 'lanzarote', 'fuerteventura'].includes(nombreIsla)) return '35';
-
-    const codigoFuente = registro.direccion_provincia_id?.trim();
-    if (codigoFuente && PROVINCIAS_CANARIAS[codigoFuente]) return codigoFuente;
-
-    const nombreFuente = normalizarCategoria(registro.direccion_provincia_nombre);
-    if (nombreFuente === 'las palmas') return '35';
-    if (nombreFuente === 'santa cruz de tenerife') return '38';
-
     const codigoMunicipio = registro.direccion_municipio_id?.trim().slice(0, 2);
-    if (codigoMunicipio && PROVINCIAS_CANARIAS[codigoMunicipio]) return codigoMunicipio;
-    return undefined;
+    if (codigoMunicipio && PROVINCIAS_CANARIAS[codigoMunicipio]) {
+        return { codigo: codigoMunicipio, origen: 'codigo_municipio' };
+    }
+
+    const isla = obtenerIslaDeRegistro(registro);
+    const codigoPorIsla = isla ? obtenerProvinciaCodigoPorIsla(isla) : undefined;
+    if (codigoPorIsla) {
+        return { codigo: codigoPorIsla, origen: 'isla' };
+    }
+    return {};
 };
 
 const prepararRegistroCan = async (
@@ -254,7 +366,8 @@ const prepararRegistroCan = async (
     indice: number
 ): Promise<DatosCanPreparados> => {
     const nombre = obtenerTextoObligatorio(registro.denominacion, 'denominacion', indice);
-    const provinciaCodigoIndicada = obtenerCodigoProvinciaCanaria(registro);
+    const resolucionProvincia = resolverProvinciaCanaria(registro);
+    const provinciaCodigoIndicada = resolucionProvincia.codigo;
     const provinciaIndicada = provinciaCodigoIndicada
         ? PROVINCIAS_CANARIAS[provinciaCodigoIndicada]
         : undefined;
@@ -262,14 +375,34 @@ const prepararRegistroCan = async (
     const provinciaNombreFuente = normalizarCategoria(registro.direccion_provincia_nombre);
     const codigoProvinciaNombreFuente = provinciaNombreFuente === 'las palmas' ? '35' :
         provinciaNombreFuente === 'santa cruz de tenerife' ? '38' : undefined;
-    const municipio = obtenerTextoObligatorio(
-        registro.direccion_municipio_nombre,
-        'direccion_municipio_nombre',
-        indice
-    );
+    const municipioOriginal = copiarTextoOpcional(registro.direccion_municipio_nombre);
+    const municipioFuente = normalizarNombreMunicipio(municipioOriginal);
+    const municipioEsDesconocido = !municipioFuente || /^desconocid/i.test(municipioFuente);
+    const municipioInicial = municipioEsDesconocido ? undefined : municipioFuente;
+    const islaCoherenteAntesDeBuscar = obtenerIslaCoherenteConProvincia(registro, provinciaCodigoIndicada);
+    const modificaciones: IncidenciaExtractor[] = [];
+    if (municipioOriginal && municipioFuente && municipioOriginal !== municipioFuente) {
+        modificaciones.push({
+            registro: nombre,
+            motivo: `Municipio normalizado: "${municipioOriginal}" → "${municipioFuente}" (artículo trasladado al inicio).`
+        });
+    }
+    if (resolucionProvincia.origen === 'direccion_provincia_id' && !codigoProvinciaNombreFuente) {
+        const codigoFuente = registro.direccion_provincia_id?.trim() ?? VALOR_DESCONOCIDO;
+        modificaciones.push({
+            registro: nombre,
+            motivo: `Provincia ausente o desconocida ("${registro.direccion_provincia_nombre ?? VALOR_DESCONOCIDO}"); se obtiene de direccion_provincia_id="${codigoFuente}" → ${provinciaIndicada}, según el diccionario local de provincias.`
+        });
+    }
     const area = obtenerTextoObligatorio(registro.area_nombre, 'area_nombre', indice);
     const ambito = obtenerAmbito(area, copiarTextoOpcional(registro.subarea_nombre));
-    const direccionBusqueda = construirDireccion(registro, provinciaIndicada, municipio);
+    // Provincia e isla se resuelven y contrastan antes de consultar el geocodificador.
+    const direccionBusqueda = construirDireccionBusqueda(
+        registro,
+        provinciaIndicada,
+        municipioInicial,
+        islaCoherenteAntesDeBuscar.isla
+    );
     const coordenadas = await conseguirCoordenadasGPS(direccionBusqueda);
     const codigoPostal = coordenadas.codigo_postal?.trim() ?? '';
 
@@ -283,12 +416,42 @@ const prepararRegistroCan = async (
     if (provinciaCodigoIndicada && codigoPostalProvincia !== provinciaCodigoIndicada) {
         throw new Error(
             `El CP "${codigoPostal}" corresponde a ${PROVINCIAS_CANARIAS[codigoPostalProvincia]}, ` +
-            `pero la isla/provincia/códigos del registro indican ${provinciaIndicada}; ` +
+            `pero la provincia prioritaria del registro indica ${provinciaIndicada}; ` +
             `registro rechazado por incoherencia.`
         );
     }
     const provinciaCodigo = provinciaCodigoIndicada ?? codigoPostalProvincia;
     const provincia = PROVINCIAS_CANARIAS[provinciaCodigo];
+    const islaCoherenteTrasGeocodificar = obtenerIslaCoherenteConProvincia(registro, provinciaCodigo);
+    let islaParaGuardar = islaCoherenteTrasGeocodificar.isla;
+    if (islaCoherenteTrasGeocodificar.reparada) {
+        const islaGeocodificada = obtenerIslaDeDireccionEncontrada(
+            coordenadas.direccion_encontrada,
+            provinciaCodigo
+        );
+        const islaOriginal = islaCoherenteTrasGeocodificar.islaOrigen ??
+            registro.direccion_isla_nombre ?? registro.direccion_isla_id ?? VALOR_DESCONOCIDO;
+        if (islaGeocodificada) {
+            islaParaGuardar = islaGeocodificada;
+            modificaciones.push({
+                registro: nombre,
+                motivo: `La isla de origen "${islaOriginal}" no corresponde con la provincia ${provincia}; la dirección encontrada contiene "${islaGeocodificada}", se actualiza la isla guardada.`
+            });
+        } else {
+            islaParaGuardar = undefined;
+            modificaciones.push({
+                registro: nombre,
+                motivo: `La isla de origen "${islaOriginal}" no corresponde con la provincia ${provincia}; la dirección encontrada no identifica una isla compatible, se conserva la provincia y se omite la isla.`
+            });
+        }
+    }
+    const municipioGeocodificado = normalizarNombreMunicipio(
+        obtenerMunicipioDeDireccionEncontrada(coordenadas.direccion_encontrada)
+    );
+    const municipio = municipioInicial ?? municipioGeocodificado;
+    if (!municipio) {
+        throw new Error(`Falta un valor válido para el campo "direccion_municipio_nombre" en el registro ${indice + 1}; no se pudo inferir de la dirección geocodificada.`);
+    }
     const provinciaIdMapeada = PROVINCIAS_CANARIAS[provinciaIdFuente ?? ''];
     const provinciaNombreMapeada = codigoProvinciaNombreFuente
         ? PROVINCIAS_CANARIAS[codigoProvinciaNombreFuente]
@@ -297,12 +460,19 @@ const prepararRegistroCan = async (
         .filter((nombre): nombre is string => nombre !== undefined);
     const provinciaFuenteCorrecta = provinciasFuente.length > 0 &&
         provinciasFuente.every((nombre) => nombre === provincia);
-    const modificaciones: IncidenciaExtractor[] = [];
+    if (municipioEsDesconocido && municipioGeocodificado) {
+        modificaciones.push({
+            registro: nombre,
+            motivo: `Municipio de origen "${registro.direccion_municipio_nombre ?? VALOR_DESCONOCIDO}" → ${municipioGeocodificado}, recuperado de la dirección devuelta por el geocodificador.`
+        });
+    }
     if (!provinciaFuenteCorrecta) {
         const provinciaOriginal = registro.direccion_provincia_nombre?.trim() || VALOR_DESCONOCIDO;
-        const metodoInferencia = provinciaCodigoIndicada
-            ? 'la información local de isla, provincia y municipio'
-            : 'el diccionario local de códigos postales';
+        const metodoInferencia = resolucionProvincia.origen === 'codigo_municipio'
+            ? `los dos primeros dígitos de direccion_municipio_id=${registro.direccion_municipio_id} (${provinciaCodigo} → ${provincia}), según el diccionario de provincias`
+            : resolucionProvincia.origen === 'isla'
+                ? 'el diccionario de islas canarias'
+                : 'el código postal devuelto por el geocodificador';
         modificaciones.push({
             registro: nombre,
             motivo: `Provincia ausente, desconocida o incoherente ("${provinciaOriginal}") → ${provincia}, corregida mediante ${metodoInferencia}.`
@@ -323,8 +493,7 @@ const prepararRegistroCan = async (
         !Number.isFinite(longitud) || !Number.isFinite(latitud)) {
         throw new Error('No se obtuvieron coordenadas válidas');
     }
-
-    const direccion = construirDireccion(registro, provincia, municipio);
+    const direccion = construirDireccion(registro, provincia, municipio, islaParaGuardar);
     return {
         idOrigen: copiarTextoOpcional(registro.numero_registro),
         nombre,
@@ -344,7 +513,7 @@ const prepararRegistroCan = async (
 
 const guardarRegistroCan = async (
     datos: DatosCanPreparados
-): Promise<{ provinciaNueva: boolean; localidadNueva: boolean }> => {
+): Promise<{ provinciaNueva: boolean; localidadNueva: boolean; localidadesUnificadas: number }> => {
     let idProvinciaNueva: mongoose.Types.ObjectId | undefined;
     let idLocalidadNueva: mongoose.Types.ObjectId | undefined;
 
@@ -354,15 +523,32 @@ const guardarRegistroCan = async (
             await Provincia.create({ nombre: datos.provincia });
         if (!provinciaExistente) idProvinciaNueva = provincia._id;
 
-        const localidadExistente = await Localidad.findOne({
-            nombre: datos.municipio,
-            provincia: provincia._id
-        }).exec();
-        const localidad = localidadExistente ?? await Localidad.create({
-            nombre: datos.municipio,
-            provincia: provincia._id
-        });
-        if (!localidadExistente) idLocalidadNueva = localidad._id;
+        const municipio = normalizarNombreMunicipio(datos.municipio) ?? datos.municipio;
+        const localidadesProvincia = await Localidad.find({ provincia: provincia._id }).exec();
+        const localidadesCoincidentes = localidadesProvincia.filter((localidad) =>
+            normalizarCategoria(normalizarNombreMunicipio(localidad.nombre)) === normalizarCategoria(municipio)
+        );
+        let localidad = localidadesCoincidentes.find((candidata) => candidata.nombre === municipio) ??
+            localidadesCoincidentes[0];
+        let localidadNueva = false;
+        let localidadesUnificadas = 0;
+
+        if (localidad) {
+            if (localidad.nombre !== municipio) {
+                localidad.nombre = municipio;
+                await localidad.save();
+            }
+            for (const duplicada of localidadesCoincidentes) {
+                if (duplicada._id.equals(localidad._id)) continue;
+                await Entidad.updateMany({ localidad: duplicada._id }, { localidad: localidad._id }).exec();
+                await Localidad.deleteOne({ _id: duplicada._id }).exec();
+                localidadesUnificadas += 1;
+            }
+        } else {
+            localidad = await Localidad.create({ nombre: municipio, provincia: provincia._id });
+            idLocalidadNueva = localidad._id;
+            localidadNueva = true;
+        }
 
         if (await Entidad.exists({ nombre: datos.nombre, localidad: localidad._id })) {
             throw new Error('Entidad duplicada: ya existe en la base de datos.');
@@ -385,7 +571,8 @@ const guardarRegistroCan = async (
 
         return {
             provinciaNueva: !provinciaExistente,
-            localidadNueva: !localidadExistente
+            localidadNueva,
+            localidadesUnificadas
         };
     } catch (error: unknown) {
         if (idLocalidadNueva) await Localidad.deleteOne({ _id: idLocalidadNueva }).exec();
@@ -399,7 +586,7 @@ const obtenerClaveDuplicado = (registro: RegistroCan): string | undefined => {
     if (numeroRegistro) return `registro:${numeroRegistro.toLocaleUpperCase('es')}`;
 
     const nombre = copiarTextoOpcional(registro.denominacion);
-    const municipio = copiarTextoOpcional(registro.direccion_municipio_nombre);
+    const municipio = normalizarNombreMunicipio(registro.direccion_municipio_nombre);
     if (nombre && municipio) {
         return `nombre-localidad:${normalizarCategoria(nombre)}|${normalizarCategoria(municipio)}`;
     }
@@ -449,6 +636,12 @@ export const extractCAN = async (
         const resultado = await guardarRegistroCan(datos);
         if (claveDuplicado) registrosVistos.add(claveDuplicado);
         summary.modificaciones.push(...datos.modificaciones);
+        if (resultado.localidadesUnificadas > 0) {
+            summary.modificaciones.push({
+                registro: datos.nombre,
+                motivo: `Se normalizó la localidad a "${datos.municipio}" y se unificaron ${resultado.localidadesUnificadas} variante(s) duplicada(s) dentro de ${datos.provincia}.`
+            });
+        }
         if (resultado.provinciaNueva) summary.provinciasInsertadas += 1;
         if (resultado.localidadNueva) summary.localidadesInsertadas += 1;
         summary.entidadesInsertadas += 1;
@@ -480,10 +673,14 @@ export const extractCAN = async (
 const run = async (): Promise<void> => {
     await connectDB();
     const summary = await extractCAN();
+    const registrosNoInsertados = summary.rechazados.length + summary.duplicados.length;
+    const registrosReparados = new Set(summary.modificaciones.map(({ registro }) => registro)).size;
     console.log(
         `[CAN] Importación completada: ${summary.provinciasInsertadas} provincias, ` +
-        `${summary.localidadesInsertadas} localidades y ${summary.entidadesInsertadas} entidades; ` +
-        `${summary.rechazados.length} rechazados.`
+        `${summary.localidadesInsertadas} localidades y ${summary.entidadesInsertadas} entidades insertadas; ` +
+        `${registrosReparados} registros reparados; ` +
+        `${summary.rechazados.length} rechazados, ${summary.duplicados.length} duplicados ` +
+        `(${registrosNoInsertados} registros no insertados).`
     );
 };
 
